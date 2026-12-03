@@ -29,6 +29,8 @@ Elementos (keys):
     resumo_lojas_por_regiao Flag 'Separar por região' desse resumo
     visualizar_como       Seletor 'Visualizar Como'
     gestao_usuarios       Pagina de gestao de usuarios
+    atualizar_dados       Botao 'Atualizar Dados' da sidebar (limpa
+                          caches compartilhados por todos os usuarios)
 """
 
 from typing import Optional
@@ -165,6 +167,15 @@ MATRIZ: dict[str, dict[str, bool]] = {
         "consultor": False,
     },
     "gestao_usuarios": {
+        "admin": True,
+        "gestor": False,
+        "gerente_comercial": False,
+        "supervisor": False,
+        "consultor": False,
+    },
+    # O cache do Streamlit e do PROCESSO: um clique faz a proxima tela de
+    # todo mundo recarregar do banco. So admin (progress 2026-12-02).
+    "atualizar_dados": {
         "admin": True,
         "gestor": False,
         "gerente_comercial": False,

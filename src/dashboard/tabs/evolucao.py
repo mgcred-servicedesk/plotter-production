@@ -3,20 +3,19 @@ Aba Evolucao: evolucao diaria de vendas e pontos.
 """
 
 import streamlit as st
-import streamlit_antd_components as sac
 
 from src.dashboard.formatters import formatar_moeda
 from src.dashboard.kpis.evolucao import calcular_evolucao_diaria
 from src.dashboard.ui.charts import criar_grafico_evolucao
 from src.dashboard.ui.header import chart_card_close, chart_card_open
+from src.dashboard.components.divisor import divisor
 
 
 def render_tab_evolucao(df, ano, mes, kpis):
     """Renderiza aba de Evolucao."""
-    sac.divider(
+    divisor(
         label="Evolucao Temporal",
-        icon="graph-up-arrow",
-        align="left",
+        icon="trending_up",
         color="blue",
     )
 

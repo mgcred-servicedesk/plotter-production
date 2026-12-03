@@ -124,6 +124,7 @@ from src.dashboard.rls import (  # noqa: F401
     aplicar_rls,
 )
 from src.shared.dias_uteis import carregar_feriados
+from src.shared.texto import normalizar_nome
 
 logger = logging.getLogger(__name__)
 
@@ -2078,10 +2079,9 @@ def _fetch_vinculos_consultores(
 
     df_sup = carregar_supervisores(mes, ano)
     if not df_sup.empty and "SUPERVISOR" in df_sup.columns:
-        sups = {
-            " ".join(str(nome).upper().split())
-            for nome in df_sup["SUPERVISOR"].fillna("")
-        }
+        # `_key` e o `nome_normalizado` do ledger (fn_normalizar_nome,
+        # 144): o lado Python precisa da mesma regra, com acento dobrado.
+        sups = set(normalizar_nome(df_sup["SUPERVISOR"].dropna()))
         agrupado = agrupado[~agrupado["_key"].isin(sups)]
 
     agrupado = excluir_lojas_backoffice(agrupado)
@@ -3730,3 +3730,87 @@ def carregar_prestamista_cnc(mes: int, ano: int) -> Dict:
         "totais": totais_prestamista(propostas),
         "propostas": propostas,
     }
+
+
+# ══════════════════════════════════════════════════════
+# Botao "Atualizar Dados" — limpeza seletiva
+# ══════════════════════════════════════════════════════
+
+# O que o botao limpa: tudo que pode mudar com o app no ar — dado do mes
+# corrente, fotos vivas (reconquista, prestamista, pagamentos online),
+# cadastros e catalogos. Catalogo entra de proposito: `categorias`
+# alimenta a consolidacao do mes corrente, e preserva-lo faria um import
+# de Tabelas seguido de refresh consolidar o mes com categoria velha por
+# ate 24h. Recarregar os catalogos custa ~1-2 s.
+CACHES_ATUALIZAR_DADOS = (
+    carregar_categorias,
+    carregar_periodo,
+    carregar_ultimo_periodo,
+    carregar_lojas_regioes,
+    carregar_lojas_ativas,
+    carregar_consultores_cadastro,
+    carregar_consultores_ativos,
+    carregar_consultores_desligados,
+    carregar_headcount_ponderado,
+    carregar_supervisores,
+    _contratos_pagos_atual,
+    _contratos_em_analise_atual,
+    _digitacao_diaria_atual,
+    _digitacao_detalhe_atual,
+    _contratos_cancelados_atual,
+    _pontuacao_atual,
+    _metas_atual,
+    _metas_produto_atual,
+    _metas_produto_consultor_atual,
+    _metas_consultor_atual,
+    _vinculos_consultores_atual,
+    _consolidar_atual,
+    _pagamentos_online_cache,
+    _reconquista_todos,
+    _reconquista_cache,
+    _liga_periodo,
+    _promessa_periodo,
+    _carteira_periodo,
+    _fim_relacionamento_liga_atual,
+    _cobranca_consignavel_atual,
+    _faixa_acelerador_atual,
+    _prestamista_periodo,
+    _meta_prestamista,
+)
+
+# O que o botao preserva: meses FECHADOS. E a parte cara da carga fria
+# (os dois meses de comparacao da aba Produtos custaram ~18 s medidos) e
+# a que um refresh do mes corrente nao tem motivo para derrubar. Ate
+# 12/2026 o botao fazia `st.cache_data.clear()`: o cache e do processo,
+# entao um clique de qualquer usuario derrubava tambem estes, para todo
+# mundo (progress 2026-11-27c). Correcao de dado historico segue pelo
+# `cache_version` no deploy ou pelo TTL de 24h.
+CACHES_PRESERVADOS_NO_REFRESH = (
+    _contratos_pagos_historico,
+    _contratos_em_analise_historico,
+    _digitacao_diaria_historico,
+    _digitacao_detalhe_historico,
+    _contratos_cancelados_historico,
+    _pontuacao_historico,
+    _metas_historico,
+    _metas_produto_historico,
+    _metas_produto_consultor_historico,
+    _metas_consultor_historico,
+    _vinculos_consultores_historico,
+    _consolidar_historico,
+    _fim_relacionamento_liga_historico,
+    _cobranca_consignavel_historico,
+    _faixa_acelerador_historico,
+)
+
+
+def limpar_caches_atualizar_dados() -> None:
+    """Limpa os caches de ``loaders`` que o botao "Atualizar Dados" renova.
+
+    Chamado pelo ``app.py`` (que compoe a limpeza dos outros modulos) no
+    lugar do ``st.cache_data.clear()`` global. Sem ``try/except``, como
+    em ``limpar_caches_de_calendario``: limpeza que falha calada foi o
+    que escondeu por anos que a do CRUD de feriados nunca rodava.
+    """
+    for funcao in CACHES_ATUALIZAR_DADOS:
+        funcao.clear()

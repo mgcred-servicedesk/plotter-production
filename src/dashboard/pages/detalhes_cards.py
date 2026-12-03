@@ -25,7 +25,6 @@ from typing import Optional
 
 import pandas as pd
 import streamlit as st
-import streamlit_antd_components as sac
 
 from src.dashboard.components.tables import exibir_tabela
 from src.dashboard.formatters import (
@@ -52,6 +51,7 @@ from src.dashboard.kpis.detalhes_cards import (
 from src.dashboard.loaders import carregar_digitacao_diaria_detalhe
 from src.dashboard.rls import aplicar_rls
 from src.dashboard.ui.kpi_cards_reforma import _calcular_indicador_media
+from src.dashboard.components.divisor import divisor
 
 
 # ── Helpers ───────────────────────────────────────────────────────
@@ -87,12 +87,12 @@ _NUMERO_REAP = ["Quantidade"]
 
 def _divider_quadro(label: str, icon: str) -> None:
     """Divider cinza padrao para um quadro interno de detalhe."""
-    sac.divider(label=label, icon=icon, align="left", color="gray")
+    divisor(label=label, icon=icon, color="gray")
 
 
 def _divider_titulo(label: str, icon: str) -> None:
     """Divider azul padrao para o titulo da pagina de detalhe."""
-    sac.divider(label=label, icon=icon, align="left", color="blue")
+    divisor(label=label, icon=icon, color="blue")
 
 
 # ──────────────────────────────────────────────────────────────────
@@ -356,10 +356,10 @@ def render_detalhe_em_analise(
     dim = _dimensao_por_perfil(perfil)
     label_dim = "Loja" if dim == "LOJA" else "Região"
 
-    _divider_titulo("Detalhe — Em Análise", "clock-history")
+    _divider_titulo("Detalhe — Em Análise", "history")
 
     # 1. Cards por dimensao
-    _divider_quadro(f"Por {label_dim}", "map-fill")
+    _divider_quadro(f"Por {label_dim}", "map")
     _render_cards_dimensao(
         detalhe_analise_por_regiao(
             df_analise, du_decorridos, du_total, dimensao=dim
@@ -375,7 +375,7 @@ def render_detalhe_em_analise(
         df_ultimo, rotulo = filtrar_ultimo_dia(df_digitacao_detalhe)
         _divider_quadro(
             f"Digitação do Último Dia{f' — {rotulo}' if rotulo else ''}",
-            "calendar-check",
+            "event_available",
         )
         # Portabilidade em coluna propria, separada do consignado
         # Novo/Refin (os dois tem grupo_dashboard CONSIGNADO); produto
@@ -393,7 +393,7 @@ def render_detalhe_em_analise(
         )
 
     with col_serie:
-        _divider_quadro("Digitação — Últimos 7 Dias", "calendar-week")
+        _divider_quadro("Digitação — Últimos 7 Dias", "date_range")
         # Reconstrói o agregado diário a partir do detalhe JÁ recortado
         # por RLS — mesmo escopo do pivot "Último Dia" ao lado.
         df_dig = detalhe_digitacao_diaria(
@@ -425,7 +425,7 @@ def render_detalhe_em_analise(
 
     # 4. Analise por Produto (pivot dimensao × Produto, PACK desmembrado
     # e Portabilidade separada do consignado Novo/Refin)
-    _divider_quadro("Análise por Produto", "tags-fill")
+    _divider_quadro("Análise por Produto", "sell")
     _exibir_pivot(
         detalhe_analise_pivot(
             separar_portabilidade(adicionar_produto_detalhado(df_analise)),
@@ -436,7 +436,7 @@ def render_detalhe_em_analise(
     )
 
     # 5. Analise por Banco (pivot dimensao × Banco)
-    _divider_quadro("Análise por Banco", "bank")
+    _divider_quadro("Análise por Banco", "account_balance")
     _exibir_pivot(
         detalhe_analise_pivot(df_analise, dim, "BANCO"),
         dim,
@@ -472,10 +472,10 @@ def render_detalhe_cancelados(
     dim = _dimensao_por_perfil(perfil)
     label_dim = "Loja" if dim == "LOJA" else "Região"
 
-    _divider_titulo("Detalhe — Cancelados", "exclamation-triangle-fill")
+    _divider_titulo("Detalhe — Cancelados", "warning")
 
     # 1. Cards por dimensao (farol invertido: acima da media = ruim)
-    _divider_quadro(f"Por {label_dim}", "map-fill")
+    _divider_quadro(f"Por {label_dim}", "map")
     _render_cards_dimensao(
         detalhe_cancelados_por_regiao(
             df_cancelados, du_decorridos, du_total, dimensao=dim
@@ -487,7 +487,7 @@ def render_detalhe_cancelados(
 
     # 2. Cancelados por Produto (pivot dimensao × Produto, liquidos,
     #    PACK desmembrado)
-    _divider_quadro("Cancelados por Produto", "tags-fill")
+    _divider_quadro("Cancelados por Produto", "sell")
     _exibir_pivot(
         detalhe_cancelados_pivot(
             adicionar_produto_detalhado(df_cancelados),
@@ -498,14 +498,14 @@ def render_detalhe_cancelados(
     )
 
     # 3. Cancelados por Banco (pivot dimensao × Banco, liquidos)
-    _divider_quadro("Cancelados por Banco", "bank")
+    _divider_quadro("Cancelados por Banco", "account_balance")
     _exibir_pivot(
         detalhe_cancelados_pivot(df_cancelados, dim, "BANCO"),
         dim,
     )
 
     # 4. Reaproveitamento (composicao, sem pivot/projecao)
-    _divider_quadro("Reaproveitamento", "recycle")
+    _divider_quadro("Reaproveitamento", "recycling")
     exibir_tabela(
         detalhe_reaproveitamento(df_cancelados),
         colunas_moeda=_MOEDA_REAP,
@@ -546,7 +546,7 @@ def _render_detalhe_medias(
     base_plural = "consultores" if base == "consultor" else "lojas"
 
     # 1. Cards por dimensao (KPI principal = Média por base)
-    _divider_quadro(f"Por {label_dim}", "map-fill")
+    _divider_quadro(f"Por {label_dim}", "map")
     _render_cards_dimensao_medias(
         detalhe_medias_por_regiao(
             df,
@@ -561,7 +561,7 @@ def _render_detalhe_medias(
     )
 
     # 2. Por Produto (tabela-resumo de médias)
-    _divider_quadro("Por Produto", "tags-fill")
+    _divider_quadro("Por Produto", "sell")
     exibir_tabela(
         detalhe_medias_por_produto(
             df,
@@ -586,7 +586,7 @@ def render_detalhe_media_consultor(
     """Pagina de detalhe do card "Média por Consultor"."""
     _render_detalhe_medias(
         titulo="Detalhe — Média por Consultor",
-        icone="person-fill",
+        icone="person",
         df=df,
         base="consultor",
         du_decorridos=du_decorridos,
@@ -607,7 +607,7 @@ def render_detalhe_media_loja(
     """Pagina de detalhe do card "Média por Loja"."""
     _render_detalhe_medias(
         titulo="Detalhe — Média por Loja",
-        icone="shop",
+        icone="storefront",
         df=df,
         base="loja",
         du_decorridos=du_decorridos,

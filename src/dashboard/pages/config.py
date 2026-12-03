@@ -14,7 +14,6 @@ permissao mora la, nao aqui).
 """
 
 import streamlit as st
-import streamlit_antd_components as sac
 
 from src.dashboard.auth import usuario_logado
 from src.dashboard.feriados_mgmt import render_pagina_feriados
@@ -23,6 +22,7 @@ from src.dashboard.loaders import (
     carregar_lojas_regioes,
 )
 from src.dashboard.user_mgmt import render_pagina_usuarios
+from src.dashboard.components.divisor import divisor
 
 
 def render_pagina_config() -> None:
@@ -41,10 +41,9 @@ def render_pagina_config() -> None:
     consultores_cfg = carregar_consultores_cadastro()
 
     if user and user["perfil"] == "admin":
-        sac.divider(
+        divisor(
             label="Gerenciamento de Usuarios",
-            icon="people-fill",
-            align="left",
+            icon="group",
             color="blue",
         )
         render_pagina_usuarios(
@@ -53,18 +52,16 @@ def render_pagina_config() -> None:
             consultores=consultores_cfg,
         )
 
-        sac.divider(
+        divisor(
             label="Gerenciamento de Feriados",
-            icon="calendar2-event-fill",
-            align="left",
+            icon="event",
             color="blue",
         )
         render_pagina_feriados()
     else:
-        sac.divider(
+        divisor(
             label="Minha Conta",
-            icon="person-gear",
-            align="left",
+            icon="manage_accounts",
             color="blue",
         )
         render_pagina_usuarios()

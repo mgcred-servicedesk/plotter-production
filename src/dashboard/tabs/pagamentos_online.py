@@ -12,9 +12,9 @@ from datetime import datetime, timezone
 
 import pandas as pd
 import streamlit as st
-import streamlit_antd_components as sac
 
 from src.dashboard.formatters import formatar_moeda, formatar_numero
+from src.dashboard.components.divisor import divisor
 
 
 # Mapa grupo_produto (no banco) -> (label longo, label curto) para exibicao.
@@ -160,10 +160,9 @@ def render_tab_pagamentos_online(df: pd.DataFrame):
         df: DataFrame retornado por `carregar_pagamentos_online`. Espera
             ao menos as colunas GRUPO_PRODUTO, VALOR e IMPORTED_AT.
     """
-    sac.divider(
+    divisor(
         label="Pagamentos Online (estimativa do dia)",
-        icon="lightning-charge-fill",
-        align="left",
+        icon="bolt",
         color="orange",
     )
 

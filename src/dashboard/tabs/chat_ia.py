@@ -14,7 +14,6 @@ aplica RLS.
 import logging
 
 import streamlit as st
-import streamlit_antd_components as sac
 
 from src.config.chat_ia_provider import (
     PROVIDERS_COM_CATALOGO,
@@ -27,6 +26,7 @@ from src.config.openrouter_client import (
 from src.dashboard.chat_ia import agent
 from src.dashboard.chat_ia.tools import ChatContext
 from src.dashboard.rls import _obter_perfil_efetivo
+from src.dashboard.components.divisor import divisor
 
 logger = logging.getLogger(__name__)
 
@@ -211,10 +211,9 @@ def _render_historico(historico: list) -> None:
 
 def render_tab_chat_ia(contexto: ChatContext) -> None:
     """Renderiza o chat com o assistente de IA."""
-    sac.divider(
+    divisor(
         label="Assistente de IA",
-        icon="chat-dots",
-        align="left",
+        icon="chat",
         color="blue",
     )
 

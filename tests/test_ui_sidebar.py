@@ -44,6 +44,20 @@ class TestOpcoesConsultor:
 
         assert resultado == ["Camilly", "Zeca"]
 
+    def test_exclui_supervisor_com_grafia_diferente(self):
+        """Caso real 11/2026: o contrato grafa a supervisora em caixa
+        mista e o ledger em caixa alta — ela aparecia no filtro."""
+        df_source = pd.DataFrame(
+            {"CONSULTOR": ["Ana", "Djane Maria Pereira dos Santos"]}
+        )
+        df_sup = pd.DataFrame(
+            {"SUPERVISOR": ["DJANE MARIA PEREIRA DOS SANTOS"]}
+        )
+
+        resultado = _opcoes_consultor(df_source, df_sup, df_universo=None)
+
+        assert resultado == ["Ana"]
+
     def test_universo_vazio_nao_quebra(self):
         df_source = pd.DataFrame({"CONSULTOR": ["Ana"]})
         df_sup = pd.DataFrame(columns=["SUPERVISOR"])

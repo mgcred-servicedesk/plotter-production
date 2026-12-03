@@ -140,6 +140,32 @@ class TestVinculosConsultores:
 
         assert list(out["CONSULTOR"]) == ["Ana"]
 
+    def test_supervisor_com_acento_sai_do_denominador(
+        self, julho_sem_feriados, monkeypatch
+    ):
+        """`_key` e o `nome_normalizado` do ledger, que dobra acento
+        desde a 144. O nome do supervisor precisa da mesma regra, senao
+        `JOÃO` (supervisor_vigencia) nao casa com `JOAO` (chave)."""
+        monkeypatch.setattr(
+            loaders,
+            "carregar_supervisores",
+            lambda mes, ano: pd.DataFrame(
+                {
+                    "SUPERVISOR": ["JOÃO DA SILVA"],
+                    "LOJA": ["LOJA A"],
+                    "REGIAO": ["R1"],
+                }
+            ),
+        )
+        joao = _linha("João da Silva", "LOJA A", "2020-01-01")
+        joao["nome_normalizado"] = "JOAO DA SILVA"  # fn_normalizar_nome
+
+        out = _fetch(
+            monkeypatch, [_linha("Ana", "LOJA A", "2020-01-01"), joao]
+        )
+
+        assert list(out["CONSULTOR"]) == ["Ana"]
+
     def test_backoffice_sai(self, julho_sem_feriados, monkeypatch):
         out = _fetch(
             monkeypatch,

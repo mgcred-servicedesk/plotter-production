@@ -12,7 +12,6 @@ Nova organizacao dos cards:
 from typing import Dict, List, Optional, Sequence
 
 import streamlit as st
-import streamlit_antd_components as sac
 
 from src.config.settings import PACK_LABEL_AGREGADO
 from src.dashboard.formatters import (
@@ -21,6 +20,7 @@ from src.dashboard.formatters import (
     formatar_numero,
     formatar_percentual,
 )
+from src.dashboard.components.divisor import divisor
 
 # ═══════════════════════════════════════════════════════
 # Helpers
@@ -776,10 +776,9 @@ def criar_cards_indicadores_principais(
             (lista ordenada por data). Se fornecida com
             >= 2 pontos, renderiza sparkline no card hero.
     """
-    sac.divider(
+    divisor(
         label="Indicadores Principais",
-        icon="bar-chart-line",
-        align="left",
+        icon="bar_chart",
         color="blue",
     )
 
@@ -823,10 +822,9 @@ def criar_cards_metas_produto(produtos: List[Dict]) -> None:
     if not produtos:
         return
 
-    sac.divider(
+    divisor(
         label="Meta Diaria por Produto",
-        icon="box",
-        align="left",
+        icon="inventory_2",
         color="blue",
     )
 
@@ -873,10 +871,9 @@ def criar_cards_qtd_produto(produtos: List[Dict]) -> None:
     if not produtos:
         return
 
-    sac.divider(
+    divisor(
         label="Emissão e Seguros",
-        icon="heart-pulse",
-        align="left",
+        icon="monitor_heart",
         color="blue",
     )
 

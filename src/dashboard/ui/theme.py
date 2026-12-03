@@ -260,12 +260,21 @@ def chart_theme() -> dict:
     return _CHART_THEME[get_theme()]
 
 
-def aplicar_tema() -> None:
+def aplicar_tema(*, pode_recarregar: bool = False) -> None:
     """Sincroniza tema nativo Streamlit + CSS custom properties.
 
     Tema base (light/dark) vem de ``config.toml`` (``[theme.light]`` /
-    ``[theme.dark]``). Esta funcao injeta apenas as CSS custom
-    properties (``--mg-*``) e o JS de tematizacao dos iframes antd.
+    ``[theme.dark]``). Esta funcao injeta as CSS custom properties
+    (``--mg-*``) e o JS que marca ``html[data-theme]``, tematiza os
+    iframes do ``sac`` e aplica o tema do sistema operacional no modo
+    "system".
+
+    ``pode_recarregar``: no modo "system" o servidor nao sabe o tema do
+    SO e desenha claro; o JS compara com ``prefers-color-scheme`` e, se
+    diferir, recarrega com ``?_theme=`` (lido por ``get_theme``).
+    Recarregar cria uma sessao NOVA do Streamlit — o login se perde —,
+    entao o chamador so libera antes do login (``app.py``). Toda abertura
+    de pagina comeca na tela de login, e e ali que o tema do SO entra.
     """
     theme = get_theme()
     vars_css = _CSS_VARS[theme]
@@ -308,32 +317,31 @@ def aplicar_tema() -> None:
         unsafe_allow_html=True,
     )
 
-    # JS para sincronizar tema no html[data-theme] para CSS
-    st.markdown(
-        f"""<script>
-        (function() {{
-            document.documentElement.setAttribute(
-                'data-theme', '{theme}'
-            );
-        }})();
-        </script>""",
-        unsafe_allow_html=True,
-    )
-
-    # JS: detectar preferencia do sistema na primeira visita +
-    # persistir tema + tematizar iframes antd. Idempotente: o
-    # MutationObserver e a deteccao de tema sao instalados apenas
-    # uma vez por sessao do navegador (guard via window.__mgcred_*).
-    # Reruns subsequentes apenas reaplicam o CSS nos iframes existentes.
+    # JS no iframe (st.iframe: same-origin, alcanca window.parent):
+    #   1. html[data-theme] — o <script> em st.markdown nunca executava
+    #      (medido no navegador em 2026-12-02: atributo null);
+    #   2. tema dos iframes do sac (CSS do pai nao atravessa o iframe);
+    #   3. tema do SO no modo "system", antes do login.
+    # Corrigido em 12/2026 (progress 2026-12-02): a recarga partia DESTE
+    # iframe, o sandbox do st.iframe (sem allow-top-navigation) bloqueava,
+    # e o `return` logo depois pulava a tematizacao dos iframes; a
+    # deteccao so rodava com localStorage vazio (1a visita da vida); e o
+    # MutationObserver, instalado uma vez, guardava as cores da 1a
+    # execucao.
     is_dark = "true" if theme == "dark" else "false"
+    modo = get_theme_mode()
+    recarregar = "true" if pode_recarregar else "false"
     st.iframe(
         f"""<script>
         (function() {{
             const p = window.parent;
+            const tema = '{theme}';
             const isDark = {is_dark};
             const tc = isDark ? '#F5F4F2' : '#1F2937';
             const pc = isDark ? '#5C8FF7' : '#3366E6';
             const sb = isDark ? '#141416' : '#FFFFFF';
+
+            p.document.documentElement.setAttribute('data-theme', tema);
 
             function inject(iframe) {{
                 try {{
@@ -348,8 +356,6 @@ def aplicar_tema() -> None:
                     }}
                     s.textContent = `
                         :root, body {{ background:transparent!important; color:${{tc}}!important }}
-                        .ant-divider {{ border-color:${{tc}}20!important }}
-                        .ant-divider-inner-text {{ background:transparent!important; color:${{tc}}!important }}
                         .ant-segmented {{ background:${{tc}}10!important }}
                         .ant-segmented-item-label {{ color:${{tc}}80!important }}
                         .ant-segmented-item-selected .ant-segmented-item-label {{ color:${{pc}}!important }}
@@ -358,50 +364,58 @@ def aplicar_tema() -> None:
                 }} catch(e) {{}}
             }}
 
+            // Injeta agora E a cada `load`: iframe do mesmo dominio nasce
+            // com contentDocument about:blank (nunca nulo), e o estilo
+            // escrito nele se perdia quando o componente carregava. O
+            // listener chama a injecao MAIS RECENTE (p.__mgcred_inject),
+            // para nao reaplicar cores de um tema anterior.
+            p.__mgcred_inject = inject;
             function run() {{
                 p.document.querySelectorAll('iframe').forEach(f => {{
-                    if (f.contentDocument) inject(f);
-                    else f.addEventListener('load', () => inject(f));
-                }});
-            }}
-
-            // Deteccao do tema do SO — apenas na 1a visita da sessao.
-            // Evita p.location.replace em reruns (causava reloads).
-            if (!p.__mgcred_theme_detected) {{
-                p.__mgcred_theme_detected = true;
-                const stored = localStorage.getItem('mgcred_theme');
-                if (!stored) {{
-                    const prefersDark = window.matchMedia
-                        && window.matchMedia('(prefers-color-scheme: dark)').matches;
-                    const detected = prefersDark ? 'dark' : 'light';
-                    localStorage.setItem('mgcred_theme', detected);
-                    if (detected !== (isDark ? 'dark' : 'light')) {{
-                        const url = new URL(p.location);
-                        url.searchParams.set('_theme', detected);
-                        p.location.replace(url.toString());
-                        return;
+                    inject(f);
+                    if (!f.__mgcred_load) {{
+                        f.__mgcred_load = true;
+                        f.addEventListener('load', () => p.__mgcred_inject(f));
                     }}
-                }} else {{
-                    localStorage.setItem('mgcred_theme', isDark ? 'dark' : 'light');
-                }}
-            }} else {{
-                localStorage.setItem('mgcred_theme', isDark ? 'dark' : 'light');
+                }});
             }}
 
-            // MutationObserver — instalado apenas uma vez por sessao.
-            // Reruns subsequentes so reaplicam estilos nos iframes ja existentes.
+            // Observer refeito a cada execucao deste script: tema novo e
+            // um iframe novo, com as cores novas na closure. O antigo
+            // continuaria pintando iframe novo com as cores velhas.
+            if (p.__mgcred_theme_obs) p.__mgcred_theme_obs.disconnect();
+            const obs = new MutationObserver(muts => {{
+                for (const m of muts)
+                    for (const n of m.addedNodes)
+                        if (n.tagName === 'IFRAME' || (n.querySelectorAll && n.querySelectorAll('iframe').length))
+                            {{ setTimeout(run, 100); return; }}
+            }});
+            obs.observe(p.document.body, {{ childList:true, subtree:true }});
+            p.__mgcred_theme_obs = obs;
             run();
-            if (!p.__mgcred_theme_obs) {{
-                const obs = new MutationObserver(muts => {{
-                    for (const m of muts)
-                        for (const n of m.addedNodes)
-                            if (n.tagName === 'IFRAME' || (n.querySelectorAll && n.querySelectorAll('iframe').length))
-                                {{ setTimeout(run, 100); return; }}
-                }});
-                obs.observe(p.document.body, {{ childList:true, subtree:true }});
-                p.__mgcred_theme_obs = obs;
-                setTimeout(run, 500);
-                setTimeout(run, 1500);
+            setTimeout(run, 500);
+            setTimeout(run, 1500);
+
+            // Modo "system": alinhar ao SO, so antes do login (recarga
+            // = sessao nova). A navegacao parte de um <script> criado no
+            // documento PAI: partindo daqui, o sandbox bloqueia. A chave
+            // em sessionStorage impede laco se o servidor nao acatar.
+            if ('{modo}' === 'system' && {recarregar}) {{
+                const so = (window.matchMedia
+                    && window.matchMedia('(prefers-color-scheme: dark)').matches)
+                    ? 'dark' : 'light';
+                const chave = 'mgcred_theme_recarga';
+                if (so === tema) {{
+                    sessionStorage.removeItem(chave);
+                }} else if (sessionStorage.getItem(chave) !== so) {{
+                    sessionStorage.setItem(chave, so);
+                    const url = new URL(p.location.href);
+                    url.searchParams.set('_theme', so);
+                    const s = p.document.createElement('script');
+                    s.textContent = 'location.replace('
+                        + JSON.stringify(url.toString()) + ')';
+                    p.document.head.appendChild(s);
+                }}
             }}
         }})();
         </script>""",

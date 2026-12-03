@@ -40,6 +40,7 @@ from src.dashboard.kpis.rankings import (
     listar_sem_producao,
     meta_individual_por_loja,
 )
+from src.dashboard.components.divisor import divisor
 
 # Perfis com visao de controle: enxergam lojas/consultores ativos
 # SEM producao no periodo (universo completo nos rankings).
@@ -71,7 +72,7 @@ _ICONES_RANKINGS = {
 
 
 def _divider(label: str, icon: str, color: str) -> None:
-    sac.divider(label=label, icon=icon, align="left", color=color)
+    divisor(label=label, icon=icon, color=color)
 
 
 def _slug(txt: str) -> str:
@@ -239,7 +240,7 @@ def _render_par(
 
     col1, col2 = st.columns(2)
     with col1:
-        _divider(f"{prefix}{label}s por Atingimento{suffix}", "graph-up-arrow", "green")
+        _divider(f"{prefix}{label}s por Atingimento{suffix}", "trending_up", "green")
         if tipo == "loja":
             rk = calcular_ranking_lojas(
                 df, df_metas, top_n=top_n, df_universo=df_universo,
@@ -258,7 +259,7 @@ def _render_par(
             st.info("Sem dados")
 
     with col2:
-        _divider(f"{prefix}{label}s por Pontos{suffix}", "star-fill", "blue")
+        _divider(f"{prefix}{label}s por Pontos{suffix}", "star", "blue")
         rk = calcular_ranking_pontos(
             df, tipo=tipo, top_n=top_n,
             df_supervisores=(df_sup if tipo == "consultor" else None),
@@ -393,7 +394,7 @@ def _render_secao_regiao(
     if not regioes:
         return
 
-    _divider("Rankings por Regiao", "geo-alt", "violet")
+    _divider("Rankings por Regiao", "location_on", "blue")
 
     if len(regioes) == 1:
         regiao = regioes[0]
@@ -583,10 +584,9 @@ def render_tab_rankings(
             (pre-RLS), como `df_metas`, porque os rankings comparam
             todo mundo; sem ele o atingimento sai 0% com aviso na tela.
     """
-    sac.divider(
+    divisor(
         label="Rankings de Performance",
-        icon="trophy-fill",
-        align="left",
+        icon="emoji_events",
         color="blue",
     )
 

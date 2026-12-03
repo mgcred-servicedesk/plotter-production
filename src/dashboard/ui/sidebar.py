@@ -35,7 +35,6 @@ from typing import Callable, Optional
 
 import pandas as pd
 import streamlit as st
-import streamlit_antd_components as sac
 
 from src.config.settings import MESES_PT_TITULO
 from src.dashboard.auth import (
@@ -52,6 +51,8 @@ from src.dashboard.ui.theme import (
     get_theme_mode,
     set_theme_mode,
 )
+from src.shared.texto import normalizar_nome
+from src.dashboard.components.divisor import divisor
 
 
 def render_theme_toggle() -> None:
@@ -159,7 +160,9 @@ def render_sidebar_usuario():
             st.rerun()
 
 
-def render_periodo(*, on_refresh: Callable[[], None]) -> tuple[int, int]:
+def render_periodo(
+    *, on_refresh: Optional[Callable[[], None]]
+) -> tuple[int, int]:
     """Expander "Período": seletores de Ano/Mes + botao "Atualizar Dados".
 
     Retorna ``(ano, mes)``. E a unica funcao de render deste modulo que
@@ -180,6 +183,10 @@ def render_periodo(*, on_refresh: Callable[[], None]) -> tuple[int, int]:
     (``app.py``) compoe a limpeza a partir das funcoes expostas pelos
     modulos donos. Assim este modulo nao carrega o nome de nenhuma chave
     de cache de KPI ou de aba.
+
+    ``on_refresh=None`` omite o botao. Quem pode limpar tambem e decisao
+    do chamador (``permissions.MATRIZ['atualizar_dados']``): este modulo
+    nao conhece perfil.
     """
     with st.expander(
         ":material/calendar_month: Período",
@@ -215,11 +222,12 @@ def render_periodo(*, on_refresh: Callable[[], None]) -> tuple[int, int]:
             )
 
         # ── Botao para forcar atualizacao do cache ──
-        if st.button(
+        if on_refresh is not None and st.button(
             ":material/refresh: Atualizar Dados",
             help=(
-                "Limpa o cache e recarrega todos os dados "
-                "do banco. Use quando souber que os dados "
+                "Recarrega do banco os dados do mês corrente, cadastros "
+                "e catálogos, para todos os usuários. Meses fechados "
+                "continuam no cache. Use quando souber que os dados "
                 "foram atualizados recentemente."
             ),
             key="btn_refresh_cache",
@@ -291,7 +299,7 @@ def _opcoes_consultor(
     """
     supervisores: set = set()
     if not df_sup.empty and "SUPERVISOR" in df_sup.columns:
-        supervisores = set(df_sup["SUPERVISOR"].dropna())
+        supervisores = set(normalizar_nome(df_sup["SUPERVISOR"].dropna()))
 
     consultores_scope: set = set()
     if df_universo is not None and "CONSULTOR" in df_universo.columns:
@@ -299,7 +307,10 @@ def _opcoes_consultor(
     if "CONSULTOR" in df_source.columns:
         consultores_scope |= set(df_source["CONSULTOR"].dropna())
 
-    return sorted(c for c in consultores_scope if c not in supervisores)
+    # Match por `normalizar_nome`, como `excluir_supervisores`: o nome
+    # do contrato e o do ledger divergem na caixa.
+    opcoes = pd.Series(sorted(consultores_scope), dtype=object)
+    return opcoes[~normalizar_nome(opcoes).isin(supervisores)].tolist()
 
 
 def _render_consultor_subselect(
@@ -474,10 +485,9 @@ def render_sidebar_filtros_perfil(
     if role not in ("gerente_comercial", "supervisor"):
         return
 
-    sac.divider(
+    divisor(
         label="Filtrar Por",
-        icon="funnel-fill",
-        align="left",
+        icon="filter_alt",
         color="blue",
     )
 

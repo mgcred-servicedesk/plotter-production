@@ -283,8 +283,27 @@ def consolidar_dados(mes, ano):
 Bumpar ao mudar a semântica de um frame, **sempre com comentário dizendo
 o porquê** (o histórico de bumps é a única trilha do que mudou). Cobre o
 deploy de *código*; mudança de *dado* com o app no ar (ex: o ETL passando
-a popular uma coluna) é resolvida pelo botão de refresh do seletor de
-período (`_limpar_caches_periodo` → `st.cache_data.clear()`).
+a popular uma coluna) é resolvida pelo botão "Atualizar Dados" do seletor
+de período — **só admin** (`permissions.MATRIZ['atualizar_dados']`).
+
+O botão **não** usa `st.cache_data.clear()`. O cache é do processo, e o
+clear global derrubava inclusive os meses fechados de todos os usuários.
+A próxima tela de cada um pagava a carga fria inteira, medida em 42–74 s
+(progress 2026-11-27c). `_limpar_caches_periodo` chama:
+
+- `loaders.limpar_caches_atualizar_dados()`, que limpa
+  `CACHES_ATUALIZAR_DADOS`: mês corrente, fotos vivas, cadastros e
+  catálogos. `categorias` entra porque alimenta a consolidação do mês;
+- `dias_uteis.limpar_cache_feriados()`.
+
+`CACHES_PRESERVADOS_NO_REFRESH` são os `*_historico`. Correção de dado
+de mês fechado vai pelo `cache_version` no deploy, ou espera o TTL de 24h.
+
+**Cache novo em `loaders.py` precisa entrar numa das duas tuplas.** A
+catraca `tests/test_limpeza_cache_atualizar_dados.py` lê os
+`@st.cache_data` do módulo via AST e falha se algum ficar de fora. Ela
+também falha se a lista de preservados deixar de ser exatamente a dos
+`*_historico`.
 
 Validar o versionamento com o wrapper decorado e um fetch falso: chamadas
 com a mesma versão reutilizam o resultado; outra versão executa o fetch

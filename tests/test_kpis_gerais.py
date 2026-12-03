@@ -101,6 +101,21 @@ class TestHelpers:
     def test_contar_consultores_sem_coluna(self):
         assert contar_consultores(pd.DataFrame({"VALOR": [1]}), None) == 0
 
+    def test_contar_consultores_ignora_caixa_espaco_e_acento(self):
+        """Caso real 11/2026: o cadastro de HELP BONSUCESSO grafa a
+        supervisora em caixa mista e ela contava como consultora."""
+        df = pd.DataFrame({
+            "CONSULTOR": [
+                "Djane Maria Pereira dos Santos",
+                "  joão da silva ",
+                "ANA SOUZA",
+            ],
+        })
+        sup = pd.DataFrame({
+            "SUPERVISOR": ["DJANE MARIA PEREIRA DOS SANTOS", "JOAO DA SILVA", None],
+        })
+        assert contar_consultores(df, sup) == 1
+
 
 @pytest.mark.unit
 class TestResolverLojaPrincipal:
@@ -497,6 +512,19 @@ class TestCalcularKpisGerais:
             ano=2026, mes=3, dia_atual=16, df_supervisores=sup,
         )
         assert r["num_consultores"] == 2  # João removido
+
+    def test_exclui_supervisor_com_grafia_diferente_na_contagem(
+        self, df_pagos_gerais, sem_feriados
+    ):
+        df = df_pagos_gerais.assign(
+            CONSULTOR=["Djane Maria Pereira dos Santos", "Maria", "Pedro"]
+        )
+        sup = pd.DataFrame({"SUPERVISOR": ["DJANE MARIA PEREIRA DOS SANTOS"]})
+        r = calcular_kpis_gerais(
+            df, pd.DataFrame(), pd.DataFrame(),
+            ano=2026, mes=3, dia_atual=16, df_supervisores=sup,
+        )
+        assert r["num_consultores"] == 2
 
 
 @pytest.mark.unit

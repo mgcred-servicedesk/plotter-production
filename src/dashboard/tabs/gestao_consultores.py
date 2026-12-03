@@ -19,7 +19,6 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import pandas as pd
 import streamlit as st
-import streamlit_antd_components as sac
 
 from src.config.settings import (
     MESES_PT,
@@ -127,6 +126,7 @@ from src.dashboard.loaders import (
 )
 from src.dashboard.ui.charts import criar_grafico_produtividade
 from src.dashboard.ui.header import chart_card_close, chart_card_open
+from src.dashboard.components.divisor import divisor
 
 _PRODUTO_LABELS = list(PRODUTOS_GESTAO)
 # "Total" e criterio de primeira classe: a pergunta mais comum da
@@ -1186,7 +1186,7 @@ def _render_criterios(
         tabela, criterios, combinacao, minimo, metas
     )
 
-    sac.divider(label=nivel, icon="people", align="left", color="gray")
+    divisor(label=nivel, icon="group", color="gray")
 
     # Duas lacunas, uma por unidade: produto segue a metrica,
     # acelerador conta contratos. Somar as duas num numero so nao
@@ -1956,7 +1956,7 @@ def _render_performance(
         _du_considerado and _du_mes and _du_considerado < _du_mes
     )
 
-    sac.divider(label="Metas do time", icon="bullseye", align="left")
+    divisor(label="Metas do time", icon="target")
     elegiveis = prod[prod[COL_DIAS_PROD] > 0]
     total_elegiveis = len(elegiveis)
     atingidos = int((elegiveis[COL_SITUACAO_MIX] == "ATINGIDO").sum())
@@ -1994,8 +1994,8 @@ def _render_performance(
             "fica em branco quando a meta terminou pendente."
         )
 
-    sac.divider(
-        label="Por colaborador", icon="person-badge", align="left",
+    divisor(
+        label="Por colaborador", icon="badge",
         color="gray",
     )
     col_ordem, col_corte = st.columns([1.4, 1])
@@ -2118,8 +2118,8 @@ def _render_performance(
                 colunas_moeda=[COL_PRODUCAO_PROD],
             )
 
-    sac.divider(
-        label="Tendencia", icon="graph-up", align="left", color="gray"
+    divisor(
+        label="Tendencia", icon="show_chart", color="gray"
     )
     if carregar_competencia is None:
         st.info(
@@ -2179,10 +2179,9 @@ def render_tab_gestao(
     DataFrames e continua na serie: quem tem vinculo e nao vendeu sai
     a R$ 0/dia.
     """
-    sac.divider(
+    divisor(
         label="Gestao de Consultores",
-        icon="funnel-fill",
-        align="left",
+        icon="filter_alt",
         color="blue",
     )
 

@@ -4,21 +4,20 @@ Aba Detalhes: dados detalhados com filtros de loja, regiao e produto.
 
 import pandas as pd
 import streamlit as st
-import streamlit_antd_components as sac
 
 from src.dashboard.components.tables import (
     botao_exportar_csv,
     exibir_tabela,
 )
 from src.dashboard.formatters import formatar_moeda, formatar_numero
+from src.dashboard.components.divisor import divisor
 
 
 def render_tab_detalhes(df):
     """Renderiza aba de Detalhes."""
-    sac.divider(
+    divisor(
         label="Dados Detalhados",
-        icon="table",
-        align="left",
+        icon="table_chart",
         color="blue",
     )
 

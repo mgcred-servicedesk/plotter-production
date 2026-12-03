@@ -1046,7 +1046,7 @@ class TestRlsSoNoAnalitico:
         monkeypatch.setattr(pg, "dias_uteis_campanha", lambda c, h: (127, 55))
         monkeypatch.setattr(pg.st, "radio", lambda *a, **k: aba)
         monkeypatch.setattr(pg.st, "plotly_chart", lambda *a, **k: None)
-        monkeypatch.setattr(pg.sac, "divider", lambda *a, **k: None)
+        monkeypatch.setattr(pg, "divisor", lambda *a, **k: None)
         pg._render_painel(CAMP, date(2026, 9, 16))
         return tabelas
 

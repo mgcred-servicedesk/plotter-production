@@ -49,7 +49,6 @@ from typing import List, Optional
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-import streamlit_antd_components as sac
 
 from src.dashboard.components.tables import (
     botao_exportar_csv,
@@ -87,6 +86,7 @@ from src.dashboard import rls as _rls
 from src.dashboard.rls import aplicar_rls
 from src.dashboard.tabs.rankings import _make_highlight_fn
 from src.dashboard.ui.theme import CHART_COLORS
+from src.dashboard.components.divisor import divisor
 
 _RAIZ_ASSETS = Path("assets/campanhas")
 _EXTENSOES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg")
@@ -204,7 +204,7 @@ def _render_condicoes(camp: Campanha, premio: dict) -> None:
     pode estar batido e nao valer, porque a cascata parou antes. Quem ve
     "CNC 100%" sem esse aviso conclui que ja ganhou.
     """
-    sac.divider(label="Condições de premiação", align="left", color="gray")
+    divisor(label="Condições de premiação", color="gray")
 
     atual = premio["atual"]
     if atual is None:
@@ -374,8 +374,8 @@ def legenda_multiplas_lojas(rk: pd.DataFrame) -> Optional[str]:
 
 def _render_analitico(df: pd.DataFrame, camp: Campanha) -> None:
     """Renderiza ``tabela_analitico`` — o recorte de RLS acontece la."""
-    sac.divider(
-        label="Analítico de propostas", align="left", color="gray"
+    divisor(
+        label="Analítico de propostas", color="gray"
     )
 
     tabela = tabela_analitico(df)
@@ -546,7 +546,7 @@ def render_pagina_campanhas(hoje: Optional[date] = None) -> None:
 
 def _render_painel(camp: Campanha, hoje: date) -> None:
     """Apuracao, familias e rankings de UMA campanha."""
-    sac.divider(label=camp.rotulo, icon="trophy", align="left", color="orange")
+    divisor(label=camp.rotulo, icon="emoji_events", color="orange")
 
     with st.spinner("Apurando a campanha..."):
         bruto, df_sup, aviso = carregar_consolidado_intervalo(
@@ -650,7 +650,7 @@ def _render_painel(camp: Campanha, hoje: date) -> None:
         _render_condicoes(camp, premio)
 
     # ── Producao por familia ───────────────────────
-    sac.divider(label="Produção por família", align="left", color="gray")
+    divisor(label="Produção por família", color="gray")
     exibir_tabela(
         apurar_por_familia(df, camp, du_dec),
         colunas_moeda=["Valor", COLUNA_MEDIA_DU],
@@ -659,12 +659,11 @@ def _render_painel(camp: Campanha, hoje: date) -> None:
     )
 
     # ── Rankings ───────────────────────────────────
-    sac.divider(
+    divisor(
         label=(
             "Rankings (por pontos · desempate: produção "
             f"{camp.familia_desempate})"
         ),
-        align="left",
         color="gray",
     )
 

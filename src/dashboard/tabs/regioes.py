@@ -15,6 +15,7 @@ from src.dashboard.kpis.regioes import (
 )
 from src.dashboard.ui.charts import criar_grafico_regional
 from src.dashboard.ui.header import chart_card_close, chart_card_open
+from src.dashboard.components.divisor import divisor
 
 _REGIOES_EXCLUIR = frozenset({"ALEXANDRE"})
 
@@ -32,10 +33,9 @@ def render_tab_regioes(
     df_metas_produto_full=None,
 ):
     """Renderiza aba de Regioes."""
-    sac.divider(
+    divisor(
         label="Analise por Regiao",
-        icon="map-fill",
-        align="left",
+        icon="map",
         color="blue",
     )
 
@@ -63,10 +63,9 @@ def render_tab_regioes(
 
     # ── Comparativo por produto ─────────────────────────
     if categorias is not None and df_metas_produto is not None and not df_metas_produto.empty:
-        sac.divider(
+        divisor(
             label="Comparativo por Produto",
-            icon="box-seam",
-            align="left",
+            icon="inventory_2",
             color="blue",
         )
 
@@ -96,10 +95,9 @@ def render_tab_regioes(
                 )
 
     # ── Produtividade por regiao ────────────────────────
-    sac.divider(
+    divisor(
         label="Produtividade por Regiao",
-        icon="graph-up-arrow",
-        align="left",
+        icon="trending_up",
         color="green",
     )
 

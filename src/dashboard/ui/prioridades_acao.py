@@ -19,6 +19,7 @@ from src.dashboard.kpis.gerais import (
     PRODUTOS_DASHBOARD,
     avaliar_regra_mix,
     excluir_lojas_backoffice,
+    excluir_supervisores,
 )
 from src.dashboard.ui.kpi_cards_reforma import mensagem_regra_mix
 from src.dashboard.ui.colors import (
@@ -184,11 +185,6 @@ def calcular_prioridades_loja(
     if df.empty or "LOJA" not in df.columns:
         return []
 
-    # Supervisores para exclusão no cálculo de consultores
-    supervisores: set = set()
-    if df_sup is not None and not df_sup.empty and "SUPERVISOR" in df_sup.columns:
-        supervisores = set(df_sup["SUPERVISOR"].dropna().str.strip())
-
     # Meta por loja em valor: usa apenas a coluna MIX (meta em R$).
     meta_por_loja: Dict[str, float] = {}
     if not df_metas_produto.empty and "LOJA" in df_metas_produto.columns:
@@ -225,11 +221,47 @@ def calcular_prioridades_loja(
             .to_dict()
         )
 
+    # Particoes calculadas UMA vez. Antes, cada loja pagava uma mascara
+    # sobre o frame inteiro e um `excluir_supervisores` proprio, e cada
+    # grupo MIX mais uma mascara sobre a loja e outra sobre as metas:
+    # ~0,85 s por rerun no escopo total, em qualquer aba (progress
+    # 2026-11-27c). Cada soma abaixo continua sendo `Series.sum` sobre
+    # as mesmas linhas, na mesma ordem — o resultado nao muda.
+    tem_valor = "VALOR" in df.columns
+    pos_loja = df.groupby("LOJA", sort=False).indices
+    valores = df["VALOR"] if tem_valor else None
+
+    df_nao_sup = None
+    pos_nao_sup: Dict = {}
+    if "CONSULTOR" in df.columns and tem_valor:
+        df_nao_sup = excluir_supervisores(
+            df[["LOJA", "CONSULTOR", "VALOR"]], df_sup
+        )
+        pos_nao_sup = df_nao_sup.groupby("LOJA", sort=False).indices
+
+    pos_loja_grupo: Dict = {}
+    metas_grupo: Dict[str, pd.Series] = {}
+    pos_meta_loja: Dict = {}
+    if grupos_mix and "grupo_dashboard" in df.columns:
+        pos_loja_grupo = df.groupby(
+            ["LOJA", "grupo_dashboard"], sort=False
+        ).indices
+        if not df_metas_produto.empty and "LOJA" in df_metas_produto.columns:
+            pos_meta_loja = df_metas_produto.groupby("LOJA", sort=False).indices
+            for grupo in grupos_mix:
+                meta_key = grupo_meta_map.get(grupo, grupo)
+                if (
+                    meta_key in df_metas_produto.columns
+                    and meta_key not in metas_grupo
+                ):
+                    metas_grupo[meta_key] = pd.to_numeric(
+                        df_metas_produto[meta_key], errors="coerce"
+                    ).fillna(0)
+
     prioridades = []
     for loja in df["LOJA"].dropna().unique():
-        df_loja = df[df["LOJA"] == loja]
         valor_realizado = (
-            float(df_loja["VALOR"].sum()) if "VALOR" in df_loja.columns else 0.0
+            float(valores.iloc[pos_loja[loja]].sum()) if tem_valor else 0.0
         )
 
         meta_loja = float(meta_por_loja.get(loja, 0.0))
@@ -240,8 +272,8 @@ def calcular_prioridades_loja(
 
         # ── Consultores de menor performance na loja ──────────────
         consultores_baixa_perf: List[Dict] = []
-        if "CONSULTOR" in df_loja.columns and "VALOR" in df_loja.columns:
-            df_cons = df_loja[~df_loja["CONSULTOR"].isin(supervisores)]
+        if df_nao_sup is not None and loja in pos_nao_sup:
+            df_cons = df_nao_sup.iloc[pos_nao_sup[loja]]
             if df_cons["CONSULTOR"].nunique() > 1:
                 val_cons = df_cons.groupby("CONSULTOR")["VALOR"].sum()
                 media_loja_val = float(val_cons.mean())
@@ -257,28 +289,18 @@ def calcular_prioridades_loja(
 
         # ── Produtos MIX de pior % atingimento na loja ────────────
         produtos_baixa_perf: List[Dict] = []
-        if grupos_mix and "grupo_dashboard" in df_loja.columns:
+        if grupos_mix and "grupo_dashboard" in df.columns:
             perf_produtos = []
             for grupo in grupos_mix:
-                val_grupo = float(
-                    df_loja[df_loja["grupo_dashboard"] == grupo]["VALOR"].sum()
+                pos = pos_loja_grupo.get((loja, grupo))
+                val_grupo = (
+                    float(valores.iloc[pos].sum()) if pos is not None else 0.0
                 )
                 meta_key = grupo_meta_map.get(grupo, grupo)
                 meta_grupo = 0.0
-                if (
-                    not df_metas_produto.empty
-                    and meta_key in df_metas_produto.columns
-                    and "LOJA" in df_metas_produto.columns
-                ):
+                if meta_key in metas_grupo and loja in pos_meta_loja:
                     meta_grupo = float(
-                        pd.to_numeric(
-                            df_metas_produto[
-                                df_metas_produto["LOJA"] == loja
-                            ][meta_key],
-                            errors="coerce",
-                        )
-                        .fillna(0)
-                        .sum()
+                        metas_grupo[meta_key].iloc[pos_meta_loja[loja]].sum()
                     )
                 if meta_grupo > 0:
                     perf_produtos.append(
@@ -333,11 +355,6 @@ def calcular_prioridades_consultor(
     if df.empty or "CONSULTOR" not in df.columns or "VALOR" not in df.columns:
         return []
 
-    # Nomes de supervisores para exclusão
-    supervisores: set = set()
-    if not df_sup.empty and "SUPERVISOR" in df_sup.columns:
-        supervisores = set(df_sup["SUPERVISOR"].dropna().str.strip())
-
     # Consultor é "novo" se tiver menos de metade dos DU decorridos
     # em dias únicos de venda (mínimo 3 dias como piso).
     min_dias_ativos = max(3, du_decorridos // 2) if du_decorridos > 0 else 3
@@ -363,7 +380,7 @@ def calcular_prioridades_consultor(
         grp["regiao"] = ""
 
     # Excluir supervisores
-    grp = grp[~grp["CONSULTOR"].isin(supervisores)].copy()
+    grp = excluir_supervisores(grp, df_sup)
 
     # Excluir consultores novos
     grp["dias_ativos"] = (
@@ -421,7 +438,7 @@ def calcular_prioridades_consultor(
         _cat = categorias[categorias["grupo_dashboard"].notna()]
         grupos_mix = sorted(_cat["grupo_dashboard"].unique().tolist())
 
-    df_nao_sup = df[~df["CONSULTOR"].isin(supervisores)]
+    df_nao_sup = excluir_supervisores(df, df_sup)
 
     for entry in result:
         cons = entry["consultor"]
@@ -736,13 +753,7 @@ def calcular_aceleradores_consultor(
     if df.empty or "CONSULTOR" not in df.columns:
         return []
 
-    supervisores: set = set()
-    if df_sup is not None and not df_sup.empty and "SUPERVISOR" in df_sup.columns:
-        supervisores = set(df_sup["SUPERVISOR"].dropna().str.strip())
-
-    df_cons = excluir_lojas_backoffice(
-        df[~df["CONSULTOR"].isin(supervisores)].copy()
-    )
+    df_cons = excluir_lojas_backoffice(excluir_supervisores(df, df_sup))
     if df_cons.empty:
         return []
 
@@ -1550,20 +1561,28 @@ def render_prioridades_acao(
                     "valor": float(df_prod_anal["VALOR"].sum()),
                 }
 
-    # Busca todos os elegíveis (sem cap) — fatiamento acontece no render
-    prioridades_prod = calcular_prioridades_produto(
-        metas_produto, top_n=50, analise_map=analise_map or None
-    )
-    prioridades_reg = calcular_prioridades_regiao(
-        df, df_metas_produto, top_n=50, categorias=categorias
-    )
-    prioridades_loja = calcular_prioridades_loja(
-        df, df_metas_produto, top_n=50, df_sup=df_sup, categorias=categorias
-    )
-
     _eh_gerente = perfil == "gerente_comercial"
     _eh_supervisor = perfil == "supervisor"
     _eh_consultor = perfil == "consultor"
+
+    # Busca todos os elegíveis (sem cap) — fatiamento acontece no render.
+    # Regiões e lojas só são calculadas para o perfil que as exibe (ver
+    # os ramos de col2/col3 e das ações abaixo): regiões no layout
+    # padrão; lojas no padrão e no do gerente.
+    prioridades_prod = calcular_prioridades_produto(
+        metas_produto, top_n=50, analise_map=analise_map or None
+    )
+    prioridades_reg: List[Dict] = []
+    if not (_eh_gerente or _eh_supervisor or _eh_consultor):
+        prioridades_reg = calcular_prioridades_regiao(
+            df, df_metas_produto, top_n=50, categorias=categorias
+        )
+    prioridades_loja: List[Dict] = []
+    if not (_eh_supervisor or _eh_consultor):
+        prioridades_loja = calcular_prioridades_loja(
+            df, df_metas_produto, top_n=50, df_sup=df_sup,
+            categorias=categorias,
+        )
 
     if _eh_gerente:
         prioridades_consultor = calcular_prioridades_consultor(

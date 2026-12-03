@@ -56,6 +56,12 @@ def excluir_supervisores(
     duas fontes divergem na grafia — em 08/2026 ``Djane Maria Pereira
     dos Santos`` (contratos) escapava de ``DJANE MARIA PEREIRA DOS
     SANTOS`` (supervisores) e entrava no ranking de consultores.
+
+    Normaliza so os nomes DISTINTOS e filtra pelo nome cru: o frame tem
+    milhares de linhas para algumas centenas de nomes, e a normalizacao
+    (regex Unicode) linha a linha pesava no rerun de toda tela
+    (progress 2026-11-27c). O resultado e o mesmo: uma linha sai se, e
+    so se, o nome dela normaliza para um supervisor.
     """
     if (
         df_sup is not None
@@ -63,7 +69,9 @@ def excluir_supervisores(
         and "CONSULTOR" in df.columns
     ):
         supervisores = set(normalizar_nome(df_sup["SUPERVISOR"].dropna()))
-        return df[~normalizar_nome(df["CONSULTOR"]).isin(supervisores)].copy()
+        distintos = pd.Series(df["CONSULTOR"].dropna().unique())
+        crus = set(distintos[normalizar_nome(distintos).isin(supervisores)])
+        return df[~df["CONSULTOR"].isin(crus)].copy()
     return df.copy()
 
 
@@ -371,13 +379,20 @@ def contar_consultores(
     df: pd.DataFrame,
     df_sup: Optional[pd.DataFrame],
 ) -> int:
-    """Conta consultores excluindo supervisores."""
+    """Conta consultores excluindo supervisores.
+
+    Match por ``normalizar_nome``, como em ``excluir_supervisores``. Ate
+    11/2026 a comparacao era crua e ``Djane Maria Pereira dos Santos``
+    (cadastro de HELP BONSUCESSO) contava como consultora.
+    """
     if "CONSULTOR" not in df.columns:
         return 0
-    consultores = df["CONSULTOR"].unique()
+    consultores = pd.Series(df["CONSULTOR"].unique())
     if df_sup is not None and "SUPERVISOR" in df_sup.columns:
-        supervisores = df_sup["SUPERVISOR"].unique()
-        consultores = [c for c in consultores if c not in supervisores]
+        supervisores = set(normalizar_nome(df_sup["SUPERVISOR"].dropna()))
+        consultores = consultores[
+            ~normalizar_nome(consultores).isin(supervisores)
+        ]
     return len(consultores)
 
 
@@ -456,16 +471,7 @@ def calcular_kpis_gerais(
     perc_proj = (projecao_pts / meta_prata * 100) if meta_prata > 0 else 0
     ticket_medio = total_vendas / total_transacoes if total_transacoes > 0 else 0
 
-    num_consultores = 0
-    if "CONSULTOR" in df.columns:
-        consultores_unicos = df["CONSULTOR"].unique()
-        if df_supervisores is not None and \
-                "SUPERVISOR" in df_supervisores.columns:
-            supervisores = df_supervisores["SUPERVISOR"].unique()
-            consultores_unicos = [
-                c for c in consultores_unicos if c not in supervisores
-            ]
-        num_consultores = len(consultores_unicos)
+    num_consultores = contar_consultores(df, df_supervisores)
 
     qtd_super_conta = (
         int(df["is_super_conta"].sum())
@@ -1329,13 +1335,8 @@ def _ritmo_organizacao(
     if role == "supervisor" and "LOJA" in df_reg.columns:
         return df_reg, max(int(df_reg["LOJA"].nunique()), 1)
     if role == "consultor" and "CONSULTOR" in df_reg.columns:
-        sups = set(
-            df_sup_full["SUPERVISOR"].dropna()
-            if "SUPERVISOR" in df_sup_full.columns
-            else []
-        )
         n_cons = int(
-            df_reg[~df_reg["CONSULTOR"].isin(sups)]["CONSULTOR"].nunique()
+            excluir_supervisores(df_reg, df_sup_full)["CONSULTOR"].nunique()
         )
         return df_reg, max(n_cons, 1)
     return df_reg, 1

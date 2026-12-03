@@ -57,6 +57,18 @@ class TestRitmoOrganizacao:
         _df_reg, norm = _ritmo_organizacao("consultor", df_f, df_full, df_sup)
         assert norm == 2  # X, Y (S é supervisor, excluído)
 
+    def test_consultor_exclui_supervisor_com_grafia_diferente(self):
+        df_f = pd.DataFrame({"REGIAO": ["R1"], "CONSULTOR": ["X"]})
+        df_full = pd.DataFrame({
+            "REGIAO": ["R1", "R1", "R1"],
+            "CONSULTOR": ["X", "Y", "Djane Maria Pereira dos Santos"],
+        })
+        df_sup = pd.DataFrame(
+            {"SUPERVISOR": ["DJANE MARIA PEREIRA DOS SANTOS"]}
+        )
+        _df_reg, norm = _ritmo_organizacao("consultor", df_f, df_full, df_sup)
+        assert norm == 2
+
     def test_df_vazio(self):
         empty = pd.DataFrame()
         assert _ritmo_organizacao("supervisor", empty, empty, empty) == (

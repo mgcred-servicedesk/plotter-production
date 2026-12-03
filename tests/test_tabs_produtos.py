@@ -1079,3 +1079,303 @@ class TestMesComparativoReflecteDadoNovo:
 
         monkeypatch.setattr(self.mod, "consolidar_dados", original)
         assert self._carregar()["VALOR"].sum() == pytest.approx(100.0)
+
+
+# ── Rerun mais barato da aba (progress 2026-12-02) ───────────────────
+
+
+@pytest.mark.unit
+class TestMaskSupervisorNomesDistintos:
+    """``_mask_supervisor`` passou a normalizar só os nomes distintos.
+    O resultado tem de ser o da normalização linha a linha."""
+
+    def test_igual_a_normalizar_cada_linha(self):
+        from src.shared.texto import normalizar_nome
+
+        df = pd.DataFrame({
+            "CONSULTOR": [
+                "Djane Maria", "DJANE  MARIA ", "djâne maria", "Ana",
+                None, "ANA", "Djane Maria",
+            ],
+        })
+        sup = set(normalizar_nome(pd.Series(["DJANE MARIA"])))
+        esperado = normalizar_nome(df["CONSULTOR"]).isin(sup)
+        assert _mask_supervisor(df, sup).tolist() == esperado.tolist()
+        assert _mask_supervisor(df, sup).tolist() == [
+            True, True, True, False, False, False, True,
+        ]
+
+
+def _script_emissao_seguros(df, df_analise, df_sup):
+    import streamlit as st
+
+    from src.dashboard.tabs.produtos import _render_emissao_seguros
+
+    st.session_state["usuario_logado"] = {"perfil": "admin"}
+    _render_emissao_seguros(df, df_analise, 20, 10, df_sup)
+
+
+def _df_emissao_seguros() -> pd.DataFrame:
+    return pd.DataFrame({
+        "REGIAO": ["R1", "R1"],
+        "LOJA": ["L1", "L1"],
+        "CONSULTOR": ["Ana", "Bia"],
+        "categoria_codigo": ["CONSIG_PRIV", "CONSIG_PRIV"],
+        "TIPO OPER.": ["NOVO", "NOVO"],
+        "BANCO": ["BMG", "OUTRO"],
+    })
+
+
+@pytest.mark.unit
+class TestEmissaoSegurosSoOProdutoEscolhido:
+    """Eram seis ``st.tabs``, que calculam TODAS as abas a cada rerun
+    (~35-50% do rerun no escopo de admin/gerente). Agora só o produto
+    escolhido no ``st.pills`` é calculado."""
+
+    @pytest.fixture
+    def renderizados(self, monkeypatch):
+        import src.dashboard.tabs.produtos as mod
+
+        feitos = []
+        monkeypatch.setattr(
+            mod, "_render_produto_regional",
+            lambda df, dfa, cfg, *a: feitos.append(cfg["label"]),
+        )
+        return feitos
+
+    def _app(self):
+        return AppTest.from_function(
+            _script_emissao_seguros,
+            args=(_df_emissao_seguros(), pd.DataFrame(), pd.DataFrame()),
+        )
+
+    def test_padrao_calcula_so_o_primeiro(self, renderizados):
+        at = self._app()
+        at.run()
+        assert not at.exception
+        assert renderizados == [_PRODS_QTD[0]["label"]]
+
+    def test_escolha_calcula_so_a_escolhida(self, renderizados):
+        at = self._app()
+        at.session_state["nav_produtos_qtd"] = "CLT"
+        at.run()
+        assert not at.exception
+        assert renderizados == ["CLT"]
+
+    def test_todo_rotulo_tem_icone_material_valido(self):
+        from streamlit.material_icon_names import ALL_MATERIAL_ICONS
+
+        from src.dashboard.tabs.produtos import _ICONES_PRODS_QTD
+
+        rotulos = [p["label"] for p in _PRODS_QTD]
+        assert set(_ICONES_PRODS_QTD) == set(rotulos)
+        assert set(_ICONES_PRODS_QTD.values()) <= ALL_MATERIAL_ICONS
+
+
+@pytest.mark.unit
+class TestFlagDeBancoSobreviveATrocaDeProduto:
+    """Com o ``st.pills`` o toggle do produto que não está na tela não é
+    desenhado, e o Streamlit apaga estado de widget não desenhado: a
+    flag "Somente BMG/Help" voltava a desligada ao ir e voltar."""
+
+    def test_liga_troca_e_volta(self):
+        chave = next(
+            p for p in _PRODS_QTD if p["label"] == "CLT"
+        )["toggle_banco"]["key"]
+        at = AppTest.from_function(
+            _script_emissao_seguros,
+            args=(_df_emissao_seguros(), pd.DataFrame(), pd.DataFrame()),
+        )
+        at.session_state["nav_produtos_qtd"] = "CLT"
+        at.run()
+        at.toggle(key=chave).set_value(True).run()
+        assert at.toggle(key=chave).value is True
+
+        at.session_state["nav_produtos_qtd"] = "Emissão"
+        at.run()
+        assert chave not in [t.key for t in at.toggle]
+
+        at.session_state["nav_produtos_qtd"] = "CLT"
+        at.run()
+        assert not at.exception
+        assert at.toggle(key=chave).value is True
+
+
+@pytest.mark.unit
+class TestGraficoProdutosMemoizado:
+    """A figura só é refeita quando o estado muda: recorte (segurança),
+    tema, dado ou feriados. Mesma sessão em todas as chamadas."""
+
+    @pytest.fixture(autouse=True)
+    def _ambiente(self, monkeypatch):
+        import src.dashboard.tabs.produtos as mod
+
+        st.session_state.clear()
+        self.mod = mod
+        self.construcoes = 0
+        self.perfil = {"perfil": "admin", "escopo": []}
+        self.tema = "light"
+
+        def _criar(*a, **k):
+            self.construcoes += 1
+            return object()
+
+        monkeypatch.setattr(mod, "criar_grafico_produtos", _criar)
+        monkeypatch.setattr(mod, "_obter_perfil_efetivo", lambda: self.perfil)
+        monkeypatch.setattr(mod, "get_theme", lambda: self.tema)
+        self.df = pd.DataFrame({"VALOR": [100.0]})
+        self.feriados = {pd.Timestamp("2026-11-20").date()}
+        yield
+        st.session_state.clear()
+
+    def _figura(self):
+        return self.mod._grafico_produtos_memoizado(
+            11, 2026, pd.DataFrame({"PRODUTO": ["CNC"], "VALOR": [1.0]}),
+            df_atual=self.df, df_ant=pd.DataFrame(), df_ano_ant=pd.DataFrame(),
+            feriados_atual=self.feriados, feriados_ant=set(),
+            feriados_ano_ant=set(),
+        )
+
+    def test_mesmo_estado_reusa_a_figura(self):
+        primeira = self._figura()
+        assert self._figura() is primeira
+        assert self.construcoes == 1
+
+    def test_dado_novo_refaz(self):
+        self._figura()
+        self.df = pd.DataFrame({"VALOR": [100.0, 50.0]})
+        self._figura()
+        assert self.construcoes == 2
+
+    def test_tema_refaz(self):
+        self._figura()
+        self.tema = "dark"
+        self._figura()
+        assert self.construcoes == 2
+
+    def test_recorte_diferente_refaz(self):
+        """Fronteira de segurança: o mesmo dado visto por outro escopo
+        não pode reaproveitar a figura."""
+        self._figura()
+        self.perfil = {"perfil": "gerente_comercial", "escopo": ["R1"]}
+        self._figura()
+        assert self.construcoes == 2
+
+    def test_filtro_de_loja_refaz(self):
+        self._figura()
+        st.session_state["ui_filtro_lojas"] = ["L1"]
+        self._figura()
+        assert self.construcoes == 2
+
+    def test_feriado_novo_refaz(self):
+        self._figura()
+        self.feriados = self.feriados | {pd.Timestamp("2026-11-02").date()}
+        self._figura()
+        assert self.construcoes == 2
+
+    def test_limpar_comparativos_limpa_a_figura(self):
+        self._figura()
+        limpar_cache_comparativos()
+        self._figura()
+        assert self.construcoes == 2
+
+
+@pytest.mark.unit
+class TestEsqueletoDoGerenteSemSupervisorAcentuado:
+    """Na visão do gerente, o esqueleto de consultores (quem aparece com
+    zero) sai de ``df_p``, o frame já sem supervisores. O filtro extra
+    do esqueleto compara só caixa e espaço; supervisor grafado com
+    acento só fica de fora por causa do ``df_p``. Sem este teste, um
+    ``df_p = df`` passava (sabotagem P8, progress 2026-12-02)."""
+
+    def test_supervisor_com_acento_nao_vira_consultor_zerado(self):
+        sub = _cfg("Super Conta")["subtabs"][0]
+        df = pd.DataFrame({
+            # Djane NAO vendeu Super Conta: so aparece no esqueleto.
+            "SUBTIPO": [sub["subtipo"], sub["subtipo"], "OUTRO"],
+            "LOJA": ["L1"] * 3,
+            "CONSULTOR": ["Joao", "Maria", "Djâne Souza"],
+        })
+        df_sup = pd.DataFrame({"SUPERVISOR": ["DJANE SOUZA"]})
+        at = _run_render(
+            "Super Conta", "gerente_comercial", df, df_sup=df_sup,
+        )
+        assert not at.exception
+        html = at.markdown[0].value
+        assert "Joao" in html and "Maria" in html
+        assert "Djâne" not in html
+
+
+@pytest.mark.unit
+class TestHeatmapMemoizado:
+    """Mapa região × produto: mesma receita da figura de produtos. Os
+    frames são pré-RLS de propósito, mas o escopo entra na chave."""
+
+    @pytest.fixture(autouse=True)
+    def _ambiente(self, monkeypatch):
+        import src.dashboard.tabs.produtos as mod
+
+        st.session_state.clear()
+        self.mod = mod
+        self.calculos = 0
+        self.figuras = 0
+        self.perfil = {"perfil": "admin", "escopo": []}
+        self.tema = "light"
+        self.ranking_vazio = False
+
+        def _calcular(df_hm, metas, cats):
+            self.calculos += 1
+            self.ultimo_df_hm = df_hm
+            ranking = pd.DataFrame() if self.ranking_vazio else pd.DataFrame({"R1": [1]})
+            return ranking, ranking
+
+        def _criar(df_ranking, df_ating):
+            self.figuras += 1
+            return object()
+
+        monkeypatch.setattr(mod, "calcular_heatmap_regiao_produto", _calcular)
+        monkeypatch.setattr(mod, "criar_heatmap_regiao_produto", _criar)
+        monkeypatch.setattr(mod, "_obter_perfil_efetivo", lambda: self.perfil)
+        monkeypatch.setattr(mod, "get_theme", lambda: self.tema)
+        self.df_full = pd.DataFrame({
+            "REGIAO": ["R1", "ALEXANDRE"], "VALOR": [100.0, 5.0],
+        })
+        yield
+        st.session_state.clear()
+
+    def _figura(self):
+        return self.mod._heatmap_memoizado(
+            11, 2026, self.df_full, pd.DataFrame({"LOJA": ["L1"]}),
+            pd.DataFrame({"grupo_dashboard": ["CNC"]}),
+        )
+
+    def test_mesmo_estado_reusa(self):
+        primeira = self._figura()
+        assert self._figura() is primeira
+        assert (self.calculos, self.figuras) == (1, 1)
+
+    def test_regiao_excluida_sai_antes_do_calculo(self):
+        self._figura()
+        assert self.ultimo_df_hm["REGIAO"].tolist() == ["R1"]
+
+    def test_dado_tema_e_recorte_refazem(self):
+        self._figura()
+        self.df_full = pd.DataFrame({"REGIAO": ["R1"], "VALOR": [999.0]})
+        self._figura()
+        self.tema = "dark"
+        self._figura()
+        self.perfil = {"perfil": "gerente_comercial", "escopo": ["R1"]}
+        self._figura()
+        assert self.calculos == 4
+
+    def test_ranking_vazio_vira_none_e_tambem_fica_guardado(self):
+        self.ranking_vazio = True
+        assert self._figura() is None
+        assert self._figura() is None
+        assert (self.calculos, self.figuras) == (1, 0)
+
+    def test_limpar_comparativos_limpa_o_mapa(self):
+        self._figura()
+        limpar_cache_comparativos()
+        self._figura()
+        assert self.calculos == 2

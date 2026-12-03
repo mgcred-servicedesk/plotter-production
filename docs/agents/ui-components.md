@@ -31,19 +31,43 @@ consequência (2) acima.
 
 Em 2026-08-18 o stylesheet do pai foi zerado de regras `.ant-*`: eram ~85
 linhas que nunca aplicaram (tabs, divider, segmented). Se você precisa
-mudar a aparência de um `sac.divider` ou `sac.segmented`, mexa em
-`ui/theme.py`, não no stylesheet.
+mudar a aparência de um `sac.segmented`, mexa em `ui/theme.py`, não no
+stylesheet.
 
-### Divider — separar seções lógicas
+**Custo medido (2026-12-02).** Cada instância `sac` é um iframe que
+executa o bundle do componente (2,4 MB de JS). Num repro isolado, montar
+6 `sac.divider` custou ~430 ms de thread principal no Chromium e +28 MB
+de heap JS; 6 separadores nativos custaram ~30 ms, o mesmo que nenhum.
+Por isso o `sac.divider` saiu do projeto (próxima seção). Sobram os 6
+`sac.segmented`. Antes de acrescentar outro componente `sac`, considere
+esse custo e a dependência da injeção de JS para o modo escuro, que falha
+na primeira visita (progress 2026-12-02).
 
-Usar entre **toda** seção lógica. Nunca empilhar grupos de KPI sem divider.
+### Divisor — separar seções lógicas
+
+Usar entre **toda** seção lógica. Nunca empilhar grupos de KPI sem
+divisor.
 
 ```python
-sac.divider(label="Analise de Produtos", icon="bar-chart-line", align="left", color="blue")
+from src.dashboard.components.divisor import divisor
+
+divisor(label="Analise de Produtos", icon="sell", color="blue")
 ```
 
-- `color`: `"blue"` (primário), `"gray"` (secundário/tabela), `"green"`, `"orange"`.
-- `icon`: Bootstrap Icons (`bar-chart-line`, `box`, `geo-alt`, `trophy`, `heart-pulse`, `shop`, `people`, `table`, …).
+- **Nativo, não `sac`.** É um `st.html` no próprio documento, com estilo
+  `.mg-divisor` em `assets/dashboard_style.css` e cores dos tokens
+  `--mg-*`. O modo escuro vem do tema, sem JS. Substituiu o
+  `sac.divider` em 12/2026.
+- `color`: `"blue"` (seção principal), `"gray"` (subseção/tabela),
+  `"green"`, `"orange"`. Cor fora dessa lista levanta `ValueError`.
+- `icon`: **Material Symbols** (`bar_chart`, `sell`, `storefront`,
+  `group`, `table_chart`, `location_on`, …), o mesmo vocabulário do
+  `st.pills`. Nome inválido não quebra: a fonte desenha o texto do nome
+  na tela. Por isso `tests/test_components_divisor.py` valida todo
+  ícone literal contra `streamlit.material_icon_names.ALL_MATERIAL_ICONS`
+  e falha se `sac.divider` voltar ao código.
+- Rótulo é escapado (`html.escape`) e não passa por markdown: `$` não
+  vira LaTeX.
 
 ### Tabs — ⛔ `sac.tabs` não é usado em lugar nenhum
 
@@ -118,6 +142,14 @@ if _render_aba is not None:              # registro nao renderiza nada
 - Estilo em `assets/dashboard_style.css`, escopado por
   `.st-key-nav_principal` (classe que o Streamlit gera para widgets com
   `key`).
+- **Seletor de cada pill (Streamlit 1.66):** `button[data-variant="pills"]`,
+  com `[aria-checked="true"]` na selecionada e `"false"` nas demais.
+  - Até 12/2026 as regras miravam `[data-testid="stBaseButton-pills"]`
+    / `-pillsActive`, que a 1.66 não gera mais. Nenhum estilo de pill
+    aplicava, e nada avisou.
+  - `tests/test_css_seletores.py` lê o bundle do Streamlit instalado e
+    falha se o stylesheet citar um `data-testid` que não existe nele. É
+    o que pega o próximo upgrade que renomear um testid.
 - ⚠️ O flex container **não** é o `[data-testid="stButtonGroup"]` (esse
   é só o wrapper label + grupo), e sim o `> div` filho. Para centralizar
   as pills: `justify-content: center` + `margin-inline: auto` **nesse
@@ -128,7 +160,8 @@ if _render_aba is not None:              # registro nao renderiza nada
 
 Sub-navs seguem o mesmo componente, com três diferenças. Call sites:
 `tabs/analiticos.py` (sub-nav de Analíticos + as sub-tabs internas de
-Reconquista) e `tabs/rankings.py`.
+Reconquista), `tabs/rankings.py` e `tabs/produtos.py` (produtos de
+"Emissão e Seguros", dentro de um `st.fragment` — ver abaixo).
 
 ```python
 # Mapa rótulo → Material Symbol, constante de módulo.
@@ -150,8 +183,9 @@ menu = st.pills(
 ```
 
 1. **Chave `nav_*`.** O CSS é um bloco só em `dashboard_style.css`
-   listando `.st-key-nav_analiticos`, `.st-key-nav_rankings` e
-   `.st-key-nav_reconquista`. Sub-nav nova = nova chave **e** a chave
+   listando `.st-key-nav_analiticos`, `.st-key-nav_rankings`,
+   `.st-key-nav_reconquista` e `.st-key-nav_produtos_qtd`. Sub-nav nova
+   = nova chave **e** a chave
    acrescentada nesse bloco (o seletor é explícito, não um prefixo:
    `.st-key-nav_*` não existe em CSS).
 2. **Alinhada à esquerda**, ao contrário da primária (centralizada) —
@@ -166,6 +200,49 @@ O gate de perfil vive na **lista de `options`**, como na primária: o
 existir para ele. O mesmo mecanismo serve para gate por **vigência**: a
 sub-aba "Promessa Diária" de Reconquista só entra nas `options` a partir
 de 09/2026, e quem volta a um mês anterior cai no `default`.
+
+#### `st.tabs` calcula todas as abas — use `st.pills` quando o conteúdo pesa
+
+O `st.tabs` executa o corpo de **todas** as abas a cada rerun; o
+navegador só troca a visível. Até 12/2026, "Emissão e Seguros" (aba
+Produtos) eram 6 `st.tabs`: o cálculo dos 6 produtos respondia por
+35-50% do rerun inteiro no escopo de admin/gerente, em toda interação.
+Com `st.pills` só o escolhido é calculado. O preço é que a troca deixa de
+ser instantânea (passa a ser rerun); o `st.fragment` abaixo o reduz a
+0,3-0,5 s.
+
+**Widget dentro de conteúdo condicional perde o estado.** O Streamlit
+apaga o estado de widget que não aparece num run: com `st.pills`, o
+toggle "Somente BMG/Help" de CLT voltava a desligado depois de ir a
+outro produto e voltar. Copie para uma chave própria e restaure **antes**
+de criar o widget, sem `value=`:
+
+```python
+persistida = f"_persist_{chave}"
+if chave not in st.session_state:
+    st.session_state[chave] = st.session_state.get(persistida, False)
+valor = st.toggle(rotulo, key=chave)
+st.session_state[persistida] = valor
+```
+
+#### `st.fragment` — interação que não precisa do app inteiro
+
+Usado em `tabs/produtos.py::_render_emissao_seguros` (12/2026, primeiro
+uso no projeto). Clique num widget **dentro** do fragmento re-executa só
+a função decorada: cards, prioridades e gráficos do resto da tela não
+rodam (medido: troca de produto em 0,3-0,5 s e zero execuções do app
+inteiro).
+
+- O fragmento recebe os frames **já recortados** (RLS + filtros) do
+  último run completo. Mudança de perfil, filtro ou período vem da
+  sidebar, que fica fora dele — e isso é rerun completo, que redesenha o
+  fragmento com os frames novos. Nunca carregue nem recorte dado dentro
+  do fragmento.
+- O fragmento só escreve dentro de si. Nada de `st.sidebar` nem de
+  container criado fora dele.
+- Candidato bom: seção com widgets próprios cujo efeito fica na seção
+  (sub-seleção, flag local). Candidato ruim: widget cujo valor outra
+  parte da tela lê.
 
 ### Segmented — sub-seleção dentro de uma aba
 
@@ -231,7 +308,7 @@ despacha pelo registro de abas (acima), conforme o rótulo que o
 - Recebe todos os DataFrames já filtrados (pós-RLS) e os parâmetros de período.
 - Chama funções de `src/dashboard/kpis/*.py` para KPIs e
   `src/dashboard/ui/charts.py` para figuras.
-- Renderiza com `sac.divider` → gráfico → divider → tabela.
+- Renderiza com `divisor` → gráfico → divisor → tabela.
 - **Não** executa queries nem aplica RLS (já foi feito em `app.py`).
 
 **Exceção — dado que só uma aba consome.** Quando um DataFrame é usado
@@ -253,16 +330,33 @@ tem efeito e o frame fica congelado pela sessão inteira. Por isso
 `consolidar_dados` é chamada a cada render — um cache hit, com custo de
 milissegundos e sem request — e só nomes, RLS e filtros são memoizados.
 
+**Figura memoizada por estado.** O gráfico completo de produtos e o mapa
+região × produto (`tabs/produtos.py::_grafico_produtos_memoizado` e
+`_heatmap_memoizado`, ambos sobre `_memo_por_estado`) ficam em
+`session_state` e só são refeitos quando a chave muda. A chave tem três
+partes:
+
+1. a chave de escopo dos comparativos, que é a fronteira de segurança;
+2. `get_theme()`, porque as cores entram na figura;
+3. `_revisao_entradas` dos frames e dos feriados que a figura consome,
+   que dá a atualidade.
+
+Mesmo desenho de `_chave_kpis`: segurança e atualidade não se
+substituem. Figura nova memoizada segue essa receita, e o teste trava
+cada parte (`TestGraficoProdutosMemoizado`, `TestHeatmapMemoizado`). O
+mapa usa frames pré-RLS de propósito (comparativo da organização), mas o
+escopo entra na chave mesmo assim: é a regra, não uma exceção calculada.
+
 ```python
 # src/dashboard/tabs/produtos.py
 def render_tab_produtos(df, df_metas_produto, categorias, ano, mes, dia_atual, df_sup, ...):
-    sac.divider(label="Analise de Produtos", icon="box", align="left", color="blue")
+    divisor(label="Analise de Produtos", icon="inventory_2", color="blue")
 
     df_prod = calcular_kpis_por_produto(df, df_metas_produto, categorias, ano, mes, dia_atual, df_sup)
     fig = criar_grafico_produtos(df_prod)
     st.plotly_chart(fig, width="stretch")
 
-    sac.divider(label="KPIs por Produto", icon="table", align="left", color="gray")
+    divisor(label="KPIs por Produto", icon="table_chart", color="gray")
     exibir_tabela(df_prod)
 ```
 
@@ -294,8 +388,8 @@ st.rerun()  # força rerun após mudança de estado
 
 ## Tema
 
-Sistema de tema via CSS custom properties + localStorage, implementado
-em `src/dashboard/ui/theme.py`:
+Sistema de tema via CSS custom properties, implementado em
+`src/dashboard/ui/theme.py`:
 
 - `get_theme_mode()` — modo escolhido: `"light"` | `"dark"` | `"system"`
   (default `"system"`).
@@ -303,8 +397,26 @@ em `src/dashboard/ui/theme.py`:
   `"system"`.
 - `get_theme()` — tema ativo derivado do mode (`"light"` | `"dark"`).
   Em `"system"` lê do JS via query param `_theme`.
-- `aplicar_tema()` — injeta variáveis CSS `--mg-*` e `--st-*`, sincroniza
-  tema nativo do Streamlit.
+- `aplicar_tema(pode_recarregar=...)` — injeta variáveis CSS `--mg-*` e
+  `--st-*` e um script em `st.iframe` (same-origin, alcança
+  `window.parent`). O script:
+  - marca `html[data-theme]`;
+  - tematiza os iframes do `sac` e refaz o observer a cada execução,
+    para tema novo virar cor nova;
+  - no modo "system", recarrega com `?_theme=` quando o tema do SO
+    difere do desenhado.
+- **A recarga só acontece antes do login** (`app.py` passa
+  `pode_recarregar=usuario_logado() is None`): recarregar cria sessão nova
+  do Streamlit e o login se perderia. Toda abertura de página começa na
+  tela de login, e é ali que o tema do SO entra.
+  - Escolher "Sistema" no meio da sessão vale a partir do próximo login.
+  - A navegação parte de um `<script>` criado no documento pai: partindo
+    do iframe, o sandbox do `st.iframe` (sem `allow-top-navigation`) a
+    bloqueia.
+  - Uma chave em `sessionStorage` impede laço de recarga.
+- **`<script>` em `st.markdown`/`st.html` não executa** (nem falha nem
+  avisa). Script vai em `st.iframe`. Catraca:
+  `tests/test_ui_theme.py::TestScriptSoEmIframe`.
 - `carregar_estilos_customizados()` — carrega `assets/dashboard_style.css`.
 - `ocultar_widgets_nativos()` — esconde menu ⋮, botão de deploy e status
   widget. Esconde os três **individualmente**: ocultar

@@ -65,6 +65,7 @@ from src.dashboard.loaders import (
     carregar_pontuacao_efetiva,
     carregar_reconquista,
     carregar_prestamista_cnc,
+    limpar_caches_atualizar_dados,
 )
 from src.dashboard.permissions import pode_ver
 from src.dashboard.rls import (
@@ -116,6 +117,7 @@ from src.dashboard.ui.theme import (
 from src.dashboard.ui.theme_claro_avancado import aplicar_tema_claro_avancado
 from src.shared.dias_uteis import (
     calcular_dias_uteis,
+    limpar_cache_feriados,
     periodos_com_feriados_indisponiveis,
 )
 
@@ -177,8 +179,16 @@ def _limpar_caches_periodo() -> None:
     ``_periodo_carregado`` e estado do proprio ``main()`` (controla o
     skeleton da primeira carga do periodo), por isso e a unica chave
     removida aqui pelo nome.
+
+    Nada de ``st.cache_data.clear()``: o cache e do processo, e o clear
+    global derrubava tambem os meses fechados de todos os usuarios — a
+    proxima tela de cada um pagava 40-70 s de carga fria (progress
+    2026-11-27c). Os loaders dizem o que renovam
+    (``CACHES_ATUALIZAR_DADOS``); feriados entram a parte porque moram
+    em ``shared/dias_uteis``.
     """
-    st.cache_data.clear()
+    limpar_caches_atualizar_dados()
+    limpar_cache_feriados()
     limpar_cache_kpis(st.session_state)
     limpar_cache_comparativos()
     limpar_cache_chat_ia()
@@ -221,7 +231,9 @@ def _render_aviso_pontuacao_fallback(df_pontos: pd.DataFrame) -> None:
 def main():
     """Funcao principal do dashboard."""
     carregar_estilos_customizados()
-    aplicar_tema()
+    # Recarga para o tema do SO (modo "system") so antes do login:
+    # recarregar e sessao nova do Streamlit, e o login se perderia.
+    aplicar_tema(pode_recarregar=usuario_logado() is None)
 
     # Camada complementar Aurora — só no modo claro,
     # SEMPRE depois de aplicar_tema() (sobrescreve tokens).
@@ -261,7 +273,15 @@ def main():
         render_sidebar_usuario()
 
         # ── Periodo (colapsavel) ──────────────────────
-        ano, mes = render_periodo(on_refresh=_limpar_caches_periodo)
+        # Botao "Atualizar Dados" so para o perfil LOGADO com permissao
+        # (nao o simulado no Visualizar Como): a limpeza vale para todos.
+        ano, mes = render_periodo(
+            on_refresh=(
+                _limpar_caches_periodo
+                if pode_ver("atualizar_dados", _perfil_logado)
+                else None
+            )
+        )
 
     # ── Toggle Vendas ⇄ Pontuacao (state-driven) ──────
     # Decide a view ANTES do header para que o titulo acompanhe
@@ -520,7 +540,7 @@ def main():
                 "Não foi possível carregar os feriados do período. Os "
                 "dias úteis estão sendo contados **sem feriados**, "
                 "então a meta diária aparece menor e a projeção, maior. "
-                "Atualize os dados para tentar de novo."
+                "Recarregue a página para tentar de novo."
             )
 
         # Data de referencia da apuracao: ULTIMO DIA COM DADO na

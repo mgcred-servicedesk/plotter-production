@@ -47,6 +47,18 @@ class TestCardsMediasConsultorLoja:
 
 
 @pytest.mark.unit
+class TestAtualizarDados:
+    """O botao limpa caches do processo, compartilhados por todos."""
+
+    def test_so_admin_ve(self):
+        assert pode_ver("atualizar_dados", "admin") is True
+        for perfil in (
+            "gestor", "gerente_comercial", "supervisor", "consultor", None,
+        ):
+            assert pode_ver("atualizar_dados", perfil) is False
+
+
+@pytest.mark.unit
 class TestDimensaoPorPerfil:
     def test_admin_e_gestor_usam_regiao(self):
         for perfil in ("admin", "gestor"):

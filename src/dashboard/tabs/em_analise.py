@@ -4,7 +4,6 @@ Aba Em Analise: detalhamento do pipeline de contratos em analise.
 
 import pandas as pd
 import streamlit as st
-import streamlit_antd_components as sac
 
 from src.dashboard.components.tables import (
     botao_exportar_csv,
@@ -12,18 +11,19 @@ from src.dashboard.components.tables import (
 )
 from src.dashboard.formatters import formatar_moeda, formatar_numero
 from src.dashboard.kpis.consolidacao import eh_emissao
+from src.dashboard.kpis.gerais import contar_consultores
 from src.dashboard.kpis.produtos import (
     COL_PRODUTO_DETALHADO,
     adicionar_produto_detalhado,
 )
+from src.dashboard.components.divisor import divisor
 
 
 def render_tab_em_analise(df_analise, df_sup):
     """Renderiza aba de contratos Em Analise."""
-    sac.divider(
+    divisor(
         label="Contratos em Analise",
-        icon="clock-history",
-        align="left",
+        icon="history",
         color="orange",
     )
 
@@ -32,10 +32,6 @@ def render_tab_em_analise(df_analise, df_sup):
         return
 
     df_a = df_analise.copy()
-    if df_sup is not None and "SUPERVISOR" in df_sup.columns:
-        supervisores = df_sup["SUPERVISOR"].unique()
-    else:
-        supervisores = []
 
     # ── Filtros ────────────────────────────────────
     filt_loja = "Todas"
@@ -90,15 +86,15 @@ def render_tab_em_analise(df_analise, df_sup):
         tk = df_a["VALOR"].sum() / len(df_a) if len(df_a) > 0 else 0
         st.metric("Ticket Medio", formatar_moeda(tk))
     with col4:
-        cons = df_a["CONSULTOR"].unique()
-        cons_sem_sup = [c for c in cons if c not in supervisores]
-        st.metric("Consultores", formatar_numero(len(cons_sem_sup)))
+        st.metric(
+            "Consultores",
+            formatar_numero(contar_consultores(df_a, df_sup)),
+        )
 
     # ── Breakdown por produto ─────────────────────
-    sac.divider(
+    divisor(
         label="Por Produto",
-        icon="tags-fill",
-        align="left",
+        icon="sell",
         color="gray",
     )
 
@@ -124,10 +120,9 @@ def render_tab_em_analise(df_analise, df_sup):
         exibir_tabela(df_prod, colunas_moeda=["Valor", "Ticket Medio"])
 
     # ── Breakdown BMG Med e Vida Familiar ───────
-    sac.divider(
+    divisor(
         label="BMG Med e Vida Familiar (Em Análise)",
-        icon="heart-pulse",
-        align="left",
+        icon="monitor_heart",
         color="gray",
     )
 
@@ -172,10 +167,9 @@ def render_tab_em_analise(df_analise, df_sup):
             )
 
     # ── Breakdown por loja ────────────────────────
-    sac.divider(
+    divisor(
         label="Por Loja",
-        icon="shop",
-        align="left",
+        icon="storefront",
         color="gray",
     )
 
@@ -196,10 +190,9 @@ def render_tab_em_analise(df_analise, df_sup):
     exibir_tabela(df_loja, colunas_moeda=["Valor", "Ticket Medio"])
 
     # ── Tabela detalhada ──────────────────────────
-    sac.divider(
+    divisor(
         label="Detalhamento",
-        icon="table",
-        align="left",
+        icon="table_chart",
         color="gray",
     )
 

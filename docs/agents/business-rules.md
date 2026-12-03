@@ -891,6 +891,14 @@ Aplicar **antes** de rankings, contagens de consultores e médias por consultor.
   `Djane Maria Pereira dos Santos` (contratos) escapava de
   `DJANE MARIA PEREIRA DOS SANTOS` (supervisores) e entrava no ranking de
   consultores.
+- **Nunca montar set de supervisor à mão.** Use `excluir_supervisores` ou
+  `contar_consultores`. Se precisar do set, monte com
+  `set(normalizar_nome(df_sup["SUPERVISOR"].dropna()))` e normalize também
+  o outro lado. Em 11/2026 a mesma DJANE voltou a vazar como consultora
+  (cadastro de HELP BONSUCESSO em caixa mista) por 7 cópias locais da
+  regra que paravam no `strip`: contagem de consultores, prioridades de
+  ação, filtro do sidebar e card da aba Em Análise. Ver
+  [progress/2026-11-27](progress/2026-11-27-supervisor-nome-cru-fora-do-excluir.md).
 - **Regra única com o Caderno (2026-10-29).** `normalizar_nome` (Python) e
   `public.fn_normalizar_nome` (SQL, migration 144) fazem a mesma coisa: caixa,
   pontas, acento dobrado e espaço interno colapsado. Até a 144 cada lado fazia

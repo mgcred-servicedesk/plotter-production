@@ -68,6 +68,7 @@ from src.dashboard.loaders import (
     carregar_fim_relacionamento_liga,
 )
 from src.dashboard.ui.kpi_cards_reforma import render_quebras_prestamista
+from src.dashboard.components.divisor import divisor
 
 logger = logging.getLogger(__name__)
 
@@ -471,10 +472,9 @@ def _render_oportunidades_perdidas(df_cancelados, perfil):
     if res["qtd_perdidas"] == 0:
         return
 
-    sac.divider(
+    divisor(
         label="Oportunidades perdidas",
-        icon="exclamation-triangle",
-        align="left",
+        icon="warning",
         color="gray",
     )
     col1, col2 = st.columns(2)
@@ -506,10 +506,9 @@ def _render_assertividade_consultores(
     if por_consultor.empty:
         return
 
-    sac.divider(
+    divisor(
         label="Assertividade dos Consultores",
-        icon="person-check",
-        align="left",
+        icon="how_to_reg",
         color="gray",
     )
 
@@ -1234,8 +1233,8 @@ def _render_fim_relacionamento_liga(mes: int, ano: int) -> None:
         "de meses anteriores. As datas do contrato e do fim do "
         "relacionamento são preservadas conforme o relatório do banco."
     )
-    sac.divider(
-        label="Detalhamento", icon="table", align="left", color="gray",
+    divisor(
+        label="Detalhamento", icon="table_chart", color="gray",
     )
     c1, c2, c3 = st.columns(3)
     with c1:
@@ -2616,10 +2615,9 @@ def render_tab_analiticos(
     prestamista: dict | None = None,
 ):
     """Renderiza aba de Analiticos."""
-    sac.divider(
+    divisor(
         label="Analiticos Detalhados",
-        icon="bar-chart-fill",
-        align="left",
+        icon="bar_chart",
         color="blue",
     )
 

@@ -338,6 +338,45 @@ div[data-testid="column"] {
     outline-offset: 2px !important;
 }
 
+/* ── Separador de seção (components/divisor.py) ──── */
+/* Substitui o sac.divider (iframe). Rótulo + ícone à esquerda e linha
+   neutra até a borda, como o antd fazia com orientation="left". */
+.mg-divisor {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0.5rem 0 0.25rem;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--mg-text-muted);
+}
+/* A regra global `p, span, ... { color: var(--mg-text) !important }`
+   pinta os spans; aqui eles herdam a cor da variante (--blue etc.). */
+.mg-divisor > span {
+    color: inherit !important;
+}
+.mg-divisor::after {
+    content: "";
+    flex: 1;
+    margin-left: 8px;
+    border-top: 1px solid var(--mg-border-strong);
+}
+.mg-divisor__icone {
+    font-family: "Material Symbols Rounded";
+    font-size: 16px;
+    font-weight: 400;
+    font-style: normal;
+    line-height: 1;
+    letter-spacing: normal;
+    text-transform: none;
+    white-space: nowrap;
+    font-feature-settings: "liga";
+    -webkit-font-smoothing: antialiased;
+}
+.mg-divisor--blue { color: var(--mg-primary); }
+.mg-divisor--green { color: var(--mg-success); }
+.mg-divisor--orange { color: var(--mg-warning); }
+
 /* ── Visualizar Como card ─────────────────── */
 .mg-sim-card {
     background: var(--mg-surface);
@@ -539,6 +578,14 @@ table tbody tr:hover td {
  * de overflow .ant-tabs-nav-more).
  * Escopo pela classe .st-key-<key> gerada pelo Streamlit para widgets
  * com `key`, para nao afetar outros button groups no futuro.
+ *
+ * Cada pill e `button[data-variant="pills"]`, com aria-checked="true"
+ * na selecionada. Ate 12/2026 as regras miravam
+ * [data-testid="stBaseButton-pills"/"-pillsActive"], que o Streamlit
+ * 1.66 nao gera mais: nenhum estilo de pill aplicava (medido no
+ * navegador). aria-checked e atributo de acessibilidade do radio, mais
+ * estavel que testid. A catraca tests/test_css_seletores.py trava os
+ * seletores antigos.
  */
 .st-key-nav_principal [data-testid="stButtonGroup"] {
     margin-bottom: var(--mg-space-lg);
@@ -564,8 +611,8 @@ table tbody tr:hover td {
     gap: var(--mg-space-sm);
 }
 
-.st-key-nav_principal [data-testid="stBaseButton-pills"],
-.st-key-nav_principal [data-testid="stBaseButton-pillsActive"] {
+.st-key-nav_principal button[data-variant="pills"][aria-checked="false"],
+.st-key-nav_principal button[data-variant="pills"][aria-checked="true"] {
     border-radius: var(--mg-radius-md);
     font-weight: 600;
     font-size: 0.85rem;
@@ -578,26 +625,26 @@ table tbody tr:hover td {
         border-color 0.18s ease;
 }
 
-.st-key-nav_principal [data-testid="stBaseButton-pills"],
-.st-key-nav_principal [data-testid="stBaseButton-pills"] p {
+.st-key-nav_principal button[data-variant="pills"][aria-checked="false"],
+.st-key-nav_principal button[data-variant="pills"][aria-checked="false"] p {
     color: var(--mg-text-muted) !important;
 }
 
-.st-key-nav_principal [data-testid="stBaseButton-pills"]:hover {
+.st-key-nav_principal button[data-variant="pills"][aria-checked="false"]:hover {
     border-color: var(--mg-border-strong);
 }
 
-.st-key-nav_principal [data-testid="stBaseButton-pills"]:hover p {
+.st-key-nav_principal button[data-variant="pills"][aria-checked="false"]:hover p {
     color: var(--mg-text) !important;
 }
 
-.st-key-nav_principal [data-testid="stBaseButton-pillsActive"] {
+.st-key-nav_principal button[data-variant="pills"][aria-checked="true"] {
     background: var(--mg-primary-soft);
     border-color: var(--mg-primary);
 }
 
-.st-key-nav_principal [data-testid="stBaseButton-pillsActive"],
-.st-key-nav_principal [data-testid="stBaseButton-pillsActive"] p {
+.st-key-nav_principal button[data-variant="pills"][aria-checked="true"],
+.st-key-nav_principal button[data-variant="pills"][aria-checked="true"] p {
     color: var(--mg-primary) !important;
 }
 
@@ -607,8 +654,8 @@ table tbody tr:hover td {
         gap: var(--mg-space-xs);
     }
 
-    .st-key-nav_principal [data-testid="stBaseButton-pills"],
-    .st-key-nav_principal [data-testid="stBaseButton-pillsActive"] {
+    .st-key-nav_principal button[data-variant="pills"][aria-checked="false"],
+    .st-key-nav_principal button[data-variant="pills"][aria-checked="true"] {
         font-size: 0.78rem;
         padding: 0.35rem 0.6rem;
     }
@@ -626,11 +673,13 @@ table tbody tr:hover td {
  *   - alinhamento a esquerda (o sac.tabs daqui usava align="start"),
  *     entao NAO ha justify-content:center nem margin-inline:auto;
  *   - tipografia e padding um degrau menores.
- * Um bloco so para as tres chaves: o estilo de sub-nav e um so.
+ * Um bloco so para as quatro chaves (Produtos > Emissao e Seguros
+ * entrou em 12/2026): o estilo de sub-nav e um so.
  */
 .st-key-nav_analiticos [data-testid="stButtonGroup"],
 .st-key-nav_rankings [data-testid="stButtonGroup"],
-.st-key-nav_reconquista [data-testid="stButtonGroup"] {
+.st-key-nav_reconquista [data-testid="stButtonGroup"],
+.st-key-nav_produtos_qtd [data-testid="stButtonGroup"] {
     margin-bottom: var(--mg-space-md);
 }
 
@@ -642,17 +691,20 @@ table tbody tr:hover td {
  */
 .st-key-nav_analiticos [data-testid="stButtonGroup"] > div,
 .st-key-nav_rankings [data-testid="stButtonGroup"] > div,
-.st-key-nav_reconquista [data-testid="stButtonGroup"] > div {
+.st-key-nav_reconquista [data-testid="stButtonGroup"] > div,
+.st-key-nav_produtos_qtd [data-testid="stButtonGroup"] > div {
     max-width: 100%;
     gap: var(--mg-space-xs);
 }
 
-.st-key-nav_analiticos [data-testid="stBaseButton-pills"],
-.st-key-nav_analiticos [data-testid="stBaseButton-pillsActive"],
-.st-key-nav_rankings [data-testid="stBaseButton-pills"],
-.st-key-nav_rankings [data-testid="stBaseButton-pillsActive"],
-.st-key-nav_reconquista [data-testid="stBaseButton-pills"],
-.st-key-nav_reconquista [data-testid="stBaseButton-pillsActive"] {
+.st-key-nav_analiticos button[data-variant="pills"][aria-checked="false"],
+.st-key-nav_analiticos button[data-variant="pills"][aria-checked="true"],
+.st-key-nav_rankings button[data-variant="pills"][aria-checked="false"],
+.st-key-nav_rankings button[data-variant="pills"][aria-checked="true"],
+.st-key-nav_reconquista button[data-variant="pills"][aria-checked="false"],
+.st-key-nav_produtos_qtd button[data-variant="pills"][aria-checked="false"],
+.st-key-nav_reconquista button[data-variant="pills"][aria-checked="true"],
+.st-key-nav_produtos_qtd button[data-variant="pills"][aria-checked="true"] {
     border-radius: var(--mg-radius-sm);
     font-weight: 600;
     font-size: 0.8rem;
@@ -665,51 +717,60 @@ table tbody tr:hover td {
         border-color 0.18s ease;
 }
 
-.st-key-nav_analiticos [data-testid="stBaseButton-pills"],
-.st-key-nav_analiticos [data-testid="stBaseButton-pills"] p,
-.st-key-nav_rankings [data-testid="stBaseButton-pills"],
-.st-key-nav_rankings [data-testid="stBaseButton-pills"] p,
-.st-key-nav_reconquista [data-testid="stBaseButton-pills"],
-.st-key-nav_reconquista [data-testid="stBaseButton-pills"] p {
+.st-key-nav_analiticos button[data-variant="pills"][aria-checked="false"],
+.st-key-nav_analiticos button[data-variant="pills"][aria-checked="false"] p,
+.st-key-nav_rankings button[data-variant="pills"][aria-checked="false"],
+.st-key-nav_rankings button[data-variant="pills"][aria-checked="false"] p,
+.st-key-nav_reconquista button[data-variant="pills"][aria-checked="false"],
+.st-key-nav_produtos_qtd button[data-variant="pills"][aria-checked="false"],
+.st-key-nav_reconquista button[data-variant="pills"][aria-checked="false"] p,
+.st-key-nav_produtos_qtd button[data-variant="pills"][aria-checked="false"] p {
     color: var(--mg-text-muted) !important;
 }
 
-.st-key-nav_analiticos [data-testid="stBaseButton-pills"]:hover,
-.st-key-nav_rankings [data-testid="stBaseButton-pills"]:hover,
-.st-key-nav_reconquista [data-testid="stBaseButton-pills"]:hover {
+.st-key-nav_analiticos button[data-variant="pills"][aria-checked="false"]:hover,
+.st-key-nav_rankings button[data-variant="pills"][aria-checked="false"]:hover,
+.st-key-nav_reconquista button[data-variant="pills"][aria-checked="false"]:hover,
+.st-key-nav_produtos_qtd button[data-variant="pills"][aria-checked="false"]:hover {
     border-color: var(--mg-border-strong);
 }
 
-.st-key-nav_analiticos [data-testid="stBaseButton-pills"]:hover p,
-.st-key-nav_rankings [data-testid="stBaseButton-pills"]:hover p,
-.st-key-nav_reconquista [data-testid="stBaseButton-pills"]:hover p {
+.st-key-nav_analiticos button[data-variant="pills"][aria-checked="false"]:hover p,
+.st-key-nav_rankings button[data-variant="pills"][aria-checked="false"]:hover p,
+.st-key-nav_reconquista button[data-variant="pills"][aria-checked="false"]:hover p,
+.st-key-nav_produtos_qtd button[data-variant="pills"][aria-checked="false"]:hover p {
     color: var(--mg-text) !important;
 }
 
-.st-key-nav_analiticos [data-testid="stBaseButton-pillsActive"],
-.st-key-nav_rankings [data-testid="stBaseButton-pillsActive"],
-.st-key-nav_reconquista [data-testid="stBaseButton-pillsActive"] {
+.st-key-nav_analiticos button[data-variant="pills"][aria-checked="true"],
+.st-key-nav_rankings button[data-variant="pills"][aria-checked="true"],
+.st-key-nav_reconquista button[data-variant="pills"][aria-checked="true"],
+.st-key-nav_produtos_qtd button[data-variant="pills"][aria-checked="true"] {
     background: var(--mg-primary-soft);
     border-color: var(--mg-primary);
 }
 
-.st-key-nav_analiticos [data-testid="stBaseButton-pillsActive"],
-.st-key-nav_analiticos [data-testid="stBaseButton-pillsActive"] p,
-.st-key-nav_rankings [data-testid="stBaseButton-pillsActive"],
-.st-key-nav_rankings [data-testid="stBaseButton-pillsActive"] p,
-.st-key-nav_reconquista [data-testid="stBaseButton-pillsActive"],
-.st-key-nav_reconquista [data-testid="stBaseButton-pillsActive"] p {
+.st-key-nav_analiticos button[data-variant="pills"][aria-checked="true"],
+.st-key-nav_analiticos button[data-variant="pills"][aria-checked="true"] p,
+.st-key-nav_rankings button[data-variant="pills"][aria-checked="true"],
+.st-key-nav_rankings button[data-variant="pills"][aria-checked="true"] p,
+.st-key-nav_reconquista button[data-variant="pills"][aria-checked="true"],
+.st-key-nav_produtos_qtd button[data-variant="pills"][aria-checked="true"],
+.st-key-nav_reconquista button[data-variant="pills"][aria-checked="true"] p,
+.st-key-nav_produtos_qtd button[data-variant="pills"][aria-checked="true"] p {
     color: var(--mg-primary) !important;
 }
 
 /* Telas estreitas: mais itens por linha antes de quebrar */
 @media (max-width: 768px) {
-    .st-key-nav_analiticos [data-testid="stBaseButton-pills"],
-    .st-key-nav_analiticos [data-testid="stBaseButton-pillsActive"],
-    .st-key-nav_rankings [data-testid="stBaseButton-pills"],
-    .st-key-nav_rankings [data-testid="stBaseButton-pillsActive"],
-    .st-key-nav_reconquista [data-testid="stBaseButton-pills"],
-    .st-key-nav_reconquista [data-testid="stBaseButton-pillsActive"] {
+    .st-key-nav_analiticos button[data-variant="pills"][aria-checked="false"],
+    .st-key-nav_analiticos button[data-variant="pills"][aria-checked="true"],
+    .st-key-nav_rankings button[data-variant="pills"][aria-checked="false"],
+    .st-key-nav_rankings button[data-variant="pills"][aria-checked="true"],
+    .st-key-nav_reconquista button[data-variant="pills"][aria-checked="false"],
+    .st-key-nav_produtos_qtd button[data-variant="pills"][aria-checked="false"],
+    .st-key-nav_reconquista button[data-variant="pills"][aria-checked="true"],
+    .st-key-nav_produtos_qtd button[data-variant="pills"][aria-checked="true"] {
         font-size: 0.74rem;
         padding: 0.3rem 0.55rem;
     }

@@ -7,15 +7,14 @@ ano anterior). Ver ``_carregar_mes_comparativo``.
 """
 
 import logging
-from typing import Optional
+from typing import Any, Callable, Optional
 
 import pandas as pd
 import streamlit as st
-import streamlit_antd_components as sac
 
 from src.dashboard.formatters import formatar_moeda, formatar_numero
 from src.dashboard.kpis.consolidacao import eh_emissao
-from src.dashboard.kpis.gerais import _revisao_frame
+from src.dashboard.kpis.gerais import _revisao_entradas, _revisao_frame
 from src.dashboard.kpis.produtos import calcular_kpis_por_produto
 from src.dashboard.kpis.regioes import (
     calcular_evolucao_media_du,
@@ -31,9 +30,11 @@ from src.dashboard.ui.charts import (
 )
 from src.dashboard.ui.header import chart_card_close, chart_card_open
 from src.dashboard.ui.sidebar import aplicar_filtros_ui
+from src.dashboard.ui.theme import get_theme
 from src.dashboard.rls import _obter_perfil_efetivo, aplicar_rls
 from src.shared.texto import normalizar_nome, normalizar_rotulo
 from src.shared.dias_uteis import calcular_dias_uteis, carregar_feriados
+from src.dashboard.components.divisor import divisor
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,13 @@ _REGIOES_EXCLUIR_HM: frozenset = frozenset({"ALEXANDRE"})
 _PREFIXO_MES_ANT = "_df_ant"
 _PREFIXO_ANO_ANT = "_df_ano_ant"
 _PREFIXOS_COMPARATIVO = (_PREFIXO_MES_ANT, _PREFIXO_ANO_ANT)
+
+# Figuras memoizadas por estado (ver ``_memo_por_estado``): grafico
+# completo de produtos e mapa regiao x produto. Limpas junto dos
+# comparativos.
+_PREFIXO_FIG_PRODUTOS = "_fig_produtos"
+_PREFIXO_FIG_HEATMAP = "_fig_heatmap"
+_PREFIXOS_FIGURA = (_PREFIXO_FIG_PRODUTOS, _PREFIXO_FIG_HEATMAP)
 
 # Bancos aceitos pela flag "Somente BMG/Help". Sao valores JA
 # normalizados (strip + upper) — a comparacao passa por ``_norm``. As
@@ -187,6 +195,17 @@ _PRODS_QTD = [
         },
     },
 ]
+
+# Rotulo -> Material Symbol da sub-navegacao (``st.pills``) de "Emissão
+# e Seguros". Mesmo formato de ``_ICONES_ANALITICOS``/``_ICONES_RANKINGS``.
+_ICONES_PRODS_QTD = {
+    "Emissão": "credit_card",
+    "Super Conta": "account_balance_wallet",
+    "BMG Med": "medical_services",
+    "Vida Familiar": "family_restroom",
+    "CLT": "work",
+    "Consignado (Novo/Refin)": "payments",
+}
 
 
 def _html_tabela_evolucao(df: pd.DataFrame) -> str:
@@ -387,10 +406,16 @@ def _mask_supervisor(df: pd.DataFrame, supervisores_norm: set) -> pd.Series:
     lista a partir de ``df_sup`` — ver ``_render_produto_regional``. Os
     dois lados PRECISAM usar a mesma funcao: dobrar acento so aqui
     faria supervisor com acento deixar de ser reconhecido.
+
+    Normaliza so os nomes DISTINTOS e compara pelo nome cru, como
+    ``kpis/gerais.py::excluir_supervisores``: a regex Unicode linha a
+    linha pesava no rerun (progress 2026-12-02). O resultado e o mesmo.
     """
     if not supervisores_norm or "CONSULTOR" not in df.columns:
         return _mask_falsa(df)
-    return normalizar_nome(df["CONSULTOR"]).isin(supervisores_norm)
+    distintos = pd.Series(df["CONSULTOR"].dropna().unique())
+    crus = set(distintos[normalizar_nome(distintos).isin(supervisores_norm)])
+    return df["CONSULTOR"].isin(crus)
 
 
 def _render_total_produto(
@@ -428,12 +453,23 @@ def _render_total_produto(
         # Widget primeiro: o valor da flag entra na conta do total,
         # que so e desenhado depois (a coluna e um container, a ordem
         # de execucao nao muda o layout).
+        #
+        # So o produto escolhido no `st.pills` e desenhado, e o Streamlit
+        # apaga o estado de widget que nao aparece num run: sem a copia
+        # em `_persist_<key>`, a flag voltava a desligada ao trocar de
+        # produto e voltar. Restaurar ANTES de criar o widget (sem
+        # `value=`) e o que o Streamlit permite sem aviso.
+        chave = cfg_banco["key"]
+        persistida = f"_persist_{chave}"
+        if chave not in st.session_state:
+            st.session_state[chave] = st.session_state.get(persistida, False)
         with col_flag:
             somente_banco = st.toggle(
                 cfg_banco["label"],
-                key=cfg_banco["key"],
+                key=chave,
                 help=cfg_banco.get("help"),
             )
+        st.session_state[persistida] = somente_banco
 
     mask_banco: Optional[pd.Series] = None
     if somente_banco and cfg_banco:
@@ -573,23 +609,15 @@ def _render_produto_regional(
         normalizar_nome(pd.Series(list(supervisores_raw))).dropna()
     ) if supervisores_raw else set()
 
-    def _excluir_sup(frame: pd.DataFrame) -> pd.DataFrame:
-        # `normalizar_nome` (e nao strip+upper inline) porque
-        # `supervisores_norm` foi montado com ela: normalizar so um dos
-        # lados faria supervisor com acento deixar de ser excluido, e
-        # ele voltaria a aparecer como consultor.
-        if supervisores_norm and "CONSULTOR" in frame.columns:
-            mask_nao_sup = normalizar_nome(frame["CONSULTOR"]).isin(
-                supervisores_norm
-            )
-            return frame[~mask_nao_sup]
-        return frame
-
-    df_p = _excluir_sup(df)
-    df_a = _excluir_sup(
-        df_analise if df_analise is not None else pd.DataFrame()
-    )
+    # `_mask_supervisor` (e nao strip+upper inline) porque
+    # `supervisores_norm` foi montado com `normalizar_nome`: normalizar so
+    # um dos lados faria supervisor com acento deixar de ser excluido, e
+    # ele voltaria a aparecer como consultor. A mascara do `df` serve
+    # duas vezes (exclusao e legenda do total): calculada uma vez so.
     mask_sup_total = _mask_supervisor(df, supervisores_norm)
+    df_p = df[~mask_sup_total]
+    df_a = df_analise if df_analise is not None else pd.DataFrame()
+    df_a = df_a[~_mask_supervisor(df_a, supervisores_norm)]
 
     # ── Total da aba (+ flag de banco, quando configurada) ───────
     # A flag do total repropaga para as tabelas abaixo: o mesmo
@@ -614,11 +642,17 @@ def _render_produto_regional(
         )
 
     # ── Colunas de efetivados (pode ter mais de 1 para Emissão) ──
-    dfs_ef = []
+    # Mascara de cada coluna (com o recorte de banco) calculada uma vez:
+    # serve a contagem abaixo e a marcacao de lojas com supervisor.
+    masks_sub = []
     for sub in cfg["subtabs"]:
         mask = _mask_subtab(df, sub)
         if mask_banco is not None:
             mask = mask & mask_banco
+        masks_sub.append(mask)
+
+    dfs_ef = []
+    for sub, mask in zip(cfg["subtabs"], masks_sub):
         if visao_por_loja:
             dfs_ef.append(
                 _contar_por_loja_consultor(df, mask, sub["nome_col"])
@@ -794,10 +828,7 @@ def _render_produto_regional(
     lojas_com_supervisor: set = set()
     if not visao_por_loja and mask_sup_total.any() and "LOJA" in df.columns:
         mask_prod_sup = _mask_falsa(df)
-        for sub in cfg["subtabs"]:
-            m = _mask_subtab(df, sub)
-            if mask_banco is not None:
-                m = m & mask_banco
+        for m in masks_sub:
             mask_prod_sup = mask_prod_sup | (m & mask_sup_total)
         if mask_prod_sup.any():
             lojas_com_supervisor = set(
@@ -1054,6 +1085,11 @@ def limpar_cache_comparativos() -> None:
         st.session_state.pop(f"{prefixo}_cache", None)
         st.session_state.pop(f"{prefixo}_cache_full", None)
         st.session_state.pop(f"{prefixo}_chave", None)
+    # As figuras ja se refazem quando o dado muda (revisao na chave);
+    # limpar aqui cobre a colisao teorica da impressao digital barata.
+    for prefixo in _PREFIXOS_FIGURA:
+        st.session_state.pop(f"{prefixo}_cache", None)
+        st.session_state.pop(f"{prefixo}_chave", None)
 
 
 def render_tab_produtos(
@@ -1096,10 +1132,9 @@ def render_tab_produtos(
         rotulo="comparativo YoY",
     )
 
-    sac.divider(
+    divisor(
         label="Analise de Produtos",
-        icon="tags-fill",
-        align="left",
+        icon="sell",
         color="blue",
     )
 
@@ -1128,20 +1163,13 @@ def render_tab_produtos(
         and categorias is not None
         and not df_metas_produto_full.empty
     ):
-        sac.divider(
+        divisor(
             label="Comparativo Regional",
-            icon="grid-3x3-gap-fill",
-            align="left",
+            icon="grid_view",
             color="gray",
         )
-        df_hm = df_full[
-            ~df_full.get("REGIAO", pd.Series(dtype=str))
-            .str.upper()
-            .isin(_REGIOES_EXCLUIR_HM)
-        ] if "REGIAO" in df_full.columns else df_full
-
-        df_ranking, df_ating = calcular_heatmap_regiao_produto(
-            df_hm, df_metas_produto_full, categorias,
+        fig_hm = _heatmap_memoizado(
+            mes, ano, df_full, df_metas_produto_full, categorias,
         )
 
         # "Mes Anterior" tambem pre-RLS: espelha o df_full do mes
@@ -1158,7 +1186,7 @@ def render_tab_produtos(
         )
 
         # Layout: banner acima, heatmap + tabela evolução lado a lado
-        if not df_ranking.empty:
+        if fig_hm is not None:
             chart_card_open(
                 "Ranking Região × Produto",
                 icon="🗺️",
@@ -1170,9 +1198,6 @@ def render_tab_produtos(
             col_hm, col_ev = st.columns([3, 2])
 
             with col_hm:
-                fig_hm = criar_heatmap_regiao_produto(
-                    df_ranking, df_ating,
-                )
                 st.plotly_chart(fig_hm, width="stretch")
 
             with col_ev:
@@ -1187,7 +1212,9 @@ def render_tab_produtos(
     _fer_atual = carregar_feriados(mes, ano)
     _fer_ant = carregar_feriados(mes_ant, ano_ant)
     _fer_ano_ant = carregar_feriados(mes, ano - 1)
-    fig = criar_grafico_produtos(
+    fig = _grafico_produtos_memoizado(
+        mes,
+        ano,
         df_prod,
         df_atual=df,
         df_ant=df_ant,
@@ -1208,22 +1235,159 @@ def render_tab_produtos(
     # Consultor já visualiza seus aceleradores nos KPI cards e no painel
     # de Prioridades — a visão regional não agrega para quem tem escopo único.
     if df_analise is not None and perfil_role != "consultor":
-        sac.divider(
+        divisor(
             label="Emissão e Seguros — Análise Regional",
-            icon="geo-alt-fill",
-            align="left",
+            icon="location_on",
             color="gray",
         )
+        _render_emissao_seguros(
+            df, df_analise, du_total, du_decorridos, df_sup,
+        )
 
-        tab_labels = [p["label"] for p in _PRODS_QTD]
-        tabs = st.tabs(tab_labels)
-        for tab, cfg in zip(tabs, _PRODS_QTD):
-            with tab:
-                _render_produto_regional(
-                    df,
-                    df_analise,
-                    cfg,
-                    du_total,
-                    du_decorridos,
-                    df_sup,
-                )
+
+@st.fragment
+def _render_emissao_seguros(
+    df: pd.DataFrame,
+    df_analise: pd.DataFrame,
+    du_total: int,
+    du_decorridos: int,
+    df_sup: pd.DataFrame,
+) -> None:
+    """Sub-navegação "Emissão e Seguros": só o produto escolhido.
+
+    Até 12/2026 eram seis ``st.tabs``. O ``st.tabs`` calcula o conteúdo
+    de TODAS as abas a cada rerun — eram ~35-50% do rerun inteiro no
+    escopo de admin/gerente (progress 2026-12-02). Com ``st.pills`` só
+    o produto escolhido é calculado.
+
+    ``st.fragment``: trocar de produto ou mexer na flag de banco
+    re-executa só esta função, com os frames já recortados do último run
+    completo (RLS e filtros ficam como estavam). Sem o fragmento, cada
+    troca de produto pagaria o rerun do app inteiro (cards, prioridades,
+    gráficos) — o preço que o ``st.tabs`` não cobrava, por trocar no
+    navegador.
+    """
+    rotulos = [p["label"] for p in _PRODS_QTD]
+    escolha = st.pills(
+        "Produto (Emissão e Seguros)",
+        options=rotulos,
+        default=rotulos[0],
+        required=True,
+        format_func=lambda r: f":material/{_ICONES_PRODS_QTD[r]}: {r}",
+        label_visibility="collapsed",
+        key="nav_produtos_qtd",
+    )
+    cfg = next(p for p in _PRODS_QTD if p["label"] == escolha)
+    _render_produto_regional(
+        df, df_analise, cfg, du_total, du_decorridos, df_sup,
+    )
+
+
+def _memo_por_estado(
+    prefixo: str, chave: tuple, construir: Callable[[], Any],
+) -> Any:
+    """Valor guardado em ``session_state`` e refeito so quando ``chave``
+    muda (``<prefixo>_cache`` / ``<prefixo>_chave``).
+
+    Quem chama monta a chave com a receita das figuras desta aba:
+    ``_chave_mes_comparativo`` (seguranca) + tema + ``_revisao_entradas``
+    de tudo que ``construir`` consome (atualidade). Ver
+    ``_grafico_produtos_memoizado``.
+    """
+    if st.session_state.get(f"{prefixo}_chave") != chave:
+        st.session_state[f"{prefixo}_cache"] = construir()
+        st.session_state[f"{prefixo}_chave"] = chave
+    return st.session_state[f"{prefixo}_cache"]
+
+
+def _grafico_produtos_memoizado(
+    mes: int,
+    ano: int,
+    df_prod: pd.DataFrame,
+    *,
+    df_atual: pd.DataFrame,
+    df_ant: pd.DataFrame,
+    feriados_atual: set,
+    feriados_ant: set,
+    df_ano_ant: pd.DataFrame,
+    feriados_ano_ant: set,
+) -> object:
+    """``criar_grafico_produtos`` refeito só quando o estado muda.
+
+    A figura fica em ``session_state`` (``_fig_produtos_cache``) e é
+    reaproveitada enquanto a chave não muda. A chave tem três partes:
+
+    1. ``_chave_mes_comparativo`` — **fronteira de segurança**, a mesma
+       dos meses de comparação (período, perfil efetivo, escopo, filtros
+       de loja e consultor). Sem ela, a figura de um recorte poderia
+       aparecer para outro com dado de mesma "impressão digital".
+    2. ``get_theme()`` — as cores do tema entram na figura
+       (``charts._aplicar``).
+    3. ``_revisao_entradas`` de tudo que a figura consome: os frames
+       (atual, comparativos e ``df_prod``) e os feriados dos três meses
+       (o eixo acumulado é por dia útil).
+
+    É o mesmo desenho de ``_chave_kpis``: 1 é segurança, 3 é atualidade,
+    e um não substitui o outro.
+    """
+    chave = (
+        _chave_mes_comparativo(mes, ano),
+        get_theme(),
+        _revisao_entradas(
+            df_prod, df_atual, df_ant, df_ano_ant,
+            frozenset(feriados_atual or ()),
+            frozenset(feriados_ant or ()),
+            frozenset(feriados_ano_ant or ()),
+        ),
+    )
+    return _memo_por_estado(
+        _PREFIXO_FIG_PRODUTOS,
+        chave,
+        lambda: criar_grafico_produtos(
+            df_prod,
+            df_atual=df_atual,
+            df_ant=df_ant,
+            feriados_atual=feriados_atual,
+            feriados_ant=feriados_ant,
+            df_ano_ant=df_ano_ant,
+            feriados_ano_ant=feriados_ano_ant,
+        ),
+    )
+
+
+def _heatmap_memoizado(
+    mes: int,
+    ano: int,
+    df_full: pd.DataFrame,
+    df_metas_produto_full: pd.DataFrame,
+    categorias: pd.DataFrame,
+) -> Optional[object]:
+    """Figura do mapa regiao x produto, refeita so quando o estado muda.
+
+    ``None`` quando o ranking sai vazio (a aba nao desenha o quadro).
+    Mesma receita de chave de ``_grafico_produtos_memoizado``. Os frames
+    sao **pre-RLS** de proposito (comparativo da organizacao; so
+    agregados por regiao vao para a tela) — o escopo entra na chave
+    mesmo assim, pela regra: figura memoizada carrega a fronteira de
+    seguranca.
+    """
+    chave = (
+        _chave_mes_comparativo(mes, ano),
+        get_theme(),
+        _revisao_entradas(df_full, df_metas_produto_full, categorias),
+    )
+
+    def construir():
+        df_hm = df_full[
+            ~df_full.get("REGIAO", pd.Series(dtype=str))
+            .str.upper()
+            .isin(_REGIOES_EXCLUIR_HM)
+        ] if "REGIAO" in df_full.columns else df_full
+        df_ranking, df_ating = calcular_heatmap_regiao_produto(
+            df_hm, df_metas_produto_full, categorias,
+        )
+        if df_ranking.empty:
+            return None
+        return criar_heatmap_regiao_produto(df_ranking, df_ating)
+
+    return _memo_por_estado(_PREFIXO_FIG_HEATMAP, chave, construir)
