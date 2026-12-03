@@ -16,6 +16,7 @@ import bcrypt
 import streamlit as st
 
 from src.config.supabase_client import get_supabase_client
+from src.dashboard.ui.theme import get_theme
 
 logger = logging.getLogger(__name__)
 
@@ -266,7 +267,7 @@ def tela_login() -> bool:
             .stFormSubmitButton > button {
             background: var(--mg-primary, #2563eb)
                 !important;
-            color: #ffffff !important;
+            color: var(--mg-on-primary, #ffffff) !important;
             border: none !important;
             border-radius: 10px !important;
             padding: 0.6rem 1.5rem !important;
@@ -284,7 +285,7 @@ def tela_login() -> bool:
             transform: translateY(-1px) !important;
             background: var(--mg-primary, #2563eb)
                 !important;
-            color: #ffffff !important;
+            color: var(--mg-on-primary, #ffffff) !important;
         }
 
         /* Logo */
@@ -314,7 +315,6 @@ def tela_login() -> bool:
                 rgba(26,26,46,0.65)) !important;
             font-size: 0.7rem;
             margin-top: 1.25rem;
-            opacity: 0.6;
         }
 
         /* Responsivo: mobile */
@@ -378,10 +378,9 @@ def tela_login() -> bool:
     import base64
     from pathlib import Path
 
-    is_dark = st.session_state.get("theme", "light") == "dark"
     logo_path = Path(
         "assets/logo-grayscale.png"
-        if is_dark
+        if get_theme() == "dark"
         else "assets/logotipo-mg-cred.png"
     )
     logo_b64 = ""

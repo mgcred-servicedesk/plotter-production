@@ -117,8 +117,8 @@ def _farol_html(
     )
     if not maior_e_melhor:
         inversao = {
-            "🟢": ("🔴", "#EF4444"),
-            "🔴": ("🟢", "#10A37F"),
+            "🟢": ("🔴", "var(--mg-danger-text)"),
+            "🔴": ("🟢", "var(--mg-success-text)"),
         }
         if emoji in inversao:
             emoji, cor = inversao[emoji]

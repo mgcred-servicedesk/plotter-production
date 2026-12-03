@@ -68,14 +68,19 @@ section[data-testid="stSidebar"] > div,
 }
 
 /* ── Text ────────────────────────────────────────── */
-p, span, label, li, td, th,
-h1, h2, h3, h4, h5, h6,
-[class*="St"] {
-    color: var(--mg-text) !important;
+/*
+ * Sem regra global de cor em p/span/li/...: o tema nativo ja pinta o
+ * texto, e um `color !important` ali apaga a cor de status escrita nas
+ * etiquetas e cards (era o caso ate 12/2026).
+ */
+small {
+    color: var(--mg-text-secondary) !important;
 }
 
-.stCaption, small {
-    color: var(--mg-text-secondary) !important;
+/* A legenda nativa usa opacity 0.6, que derruba o contraste. */
+[data-testid="stCaptionContainer"] {
+    color: var(--mg-text-muted) !important;
+    opacity: 1 !important;
 }
 
 /* ── Container Queries: KPI cards ────────────────── */
@@ -252,7 +257,8 @@ div[data-testid="column"] {
     transition: background-color 9999s ease-in-out 0s;
 }
 
-[data-testid="stSelectbox"] svg,
+/* Fora o icone de ajuda: preenchido, o "?" dele some. */
+[data-testid="stSelectbox"] svg:not([data-testid="stTooltipIcon"] svg),
 [data-baseweb="select"] svg {
     fill: var(--mg-text) !important;
 }
@@ -350,8 +356,7 @@ div[data-testid="column"] {
     line-height: 1.5;
     color: var(--mg-text-muted);
 }
-/* A regra global `p, span, ... { color: var(--mg-text) !important }`
-   pinta os spans; aqui eles herdam a cor da variante (--blue etc.). */
+/* Os spans herdam a cor da variante (--blue etc.). */
 .mg-divisor > span {
     color: inherit !important;
 }
@@ -373,9 +378,9 @@ div[data-testid="column"] {
     font-feature-settings: "liga";
     -webkit-font-smoothing: antialiased;
 }
-.mg-divisor--blue { color: var(--mg-primary); }
-.mg-divisor--green { color: var(--mg-success); }
-.mg-divisor--orange { color: var(--mg-warning); }
+.mg-divisor--blue { color: var(--mg-primary-text); }
+.mg-divisor--green { color: var(--mg-success-text); }
+.mg-divisor--orange { color: var(--mg-warning-text); }
 
 /* ── Visualizar Como card ─────────────────── */
 .mg-sim-card {
@@ -560,13 +565,29 @@ table tbody tr:hover td {
     background-color: transparent !important;
 }
 
-[data-testid="stTabs"] button {
+/* Desde o Streamlit 1.68 cada aba e [data-testid="stTab"], nao button. */
+[data-testid="stTab"] {
     color: var(--mg-text-secondary) !important;
     background-color: transparent !important;
 }
 
-[data-testid="stTabs"] button[aria-selected="true"] {
-    color: var(--mg-primary) !important;
+[data-testid="stTab"][aria-selected="true"] {
+    color: var(--mg-primary-text) !important;
+}
+
+/* ── Pills, tags e botao de formulario: cor de texto ── */
+/* O primario nativo nao tem contraste para texto: no claro sobre fundo
+   tingido (pill), no escuro sob texto branco (tag e botao). */
+[data-testid="stSliderThumbValue"],
+button[data-variant="pills"][aria-checked="true"],
+button[data-variant="pills"][aria-checked="true"] p {
+    color: var(--mg-primary-text) !important;
+}
+
+[data-testid="stFormSubmitButton"] button[kind="primaryFormSubmit"],
+[data-testid="stMultiSelectTagsContainer"] [data-tag],
+[data-testid="stMultiSelectTagsContainer"] [data-tag] * {
+    color: var(--mg-on-primary) !important;
 }
 
 /* ── Navegacao principal (st.pills) ──────────────── */
@@ -645,7 +666,7 @@ table tbody tr:hover td {
 
 .st-key-nav_principal button[data-variant="pills"][aria-checked="true"],
 .st-key-nav_principal button[data-variant="pills"][aria-checked="true"] p {
-    color: var(--mg-primary) !important;
+    color: var(--mg-primary-text) !important;
 }
 
 /* Telas estreitas: pills compactas para caber mais por linha */
@@ -758,7 +779,7 @@ table tbody tr:hover td {
 .st-key-nav_produtos_qtd button[data-variant="pills"][aria-checked="true"],
 .st-key-nav_reconquista button[data-variant="pills"][aria-checked="true"] p,
 .st-key-nav_produtos_qtd button[data-variant="pills"][aria-checked="true"] p {
-    color: var(--mg-primary) !important;
+    color: var(--mg-primary-text) !important;
 }
 
 /* Telas estreitas: mais itens por linha antes de quebrar */
@@ -891,7 +912,6 @@ hr {
 
 .mg-breadcrumb-sep {
     font-size: 0.68rem;
-    opacity: 0.6;
 }
 
 .mg-breadcrumb-active {
@@ -931,7 +951,7 @@ hr {
     border-radius: 50%;
     background: linear-gradient(135deg,
         var(--mg-primary), var(--mg-primary-hover));
-    color: #ffffff;
+    color: var(--mg-on-primary);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -973,12 +993,12 @@ hr {
 
 .mg-badge-admin {
     background: var(--mg-primary-soft);
-    color: var(--mg-primary);
+    color: var(--mg-primary-text);
 }
 
 .mg-badge-gestor {
     background: rgba(124, 58, 237, 0.12);
-    color: #7c3aed;
+    color: #6D28D9;
 }
 
 html[data-theme="dark"] .mg-badge-gestor {
@@ -988,12 +1008,12 @@ html[data-theme="dark"] .mg-badge-gestor {
 
 .mg-badge-gerente {
     background: var(--mg-success-soft);
-    color: var(--mg-success);
+    color: var(--mg-success-text);
 }
 
 .mg-badge-supervisor {
     background: var(--mg-warning-soft);
-    color: var(--mg-warning);
+    color: var(--mg-warning-text);
 }
 
 /* Sidebar: secoes com separador sutil */
@@ -1050,7 +1070,7 @@ html[data-theme="dark"] .mg-badge-gestor {
 }
 
 /* Tabs: focus visivel */
-[data-testid="stTabs"] button:focus-visible {
+[data-testid="stTab"]:focus-visible {
     outline: 2px solid var(--mg-primary) !important;
     outline-offset: -2px !important;
     border-radius: 4px;
@@ -1258,7 +1278,7 @@ iframe[title*="streamlit_antd_components"] {
 
 .mg-status-success {
     background: rgba(5, 150, 105, 0.1);
-    color: #059669;
+    color: var(--mg-success-text);
 }
 .mg-status-success .mg-status-dot {
     background: #059669;
@@ -1267,7 +1287,7 @@ iframe[title*="streamlit_antd_components"] {
 
 .mg-status-warning {
     background: rgba(217, 119, 6, 0.1);
-    color: #d97706;
+    color: var(--mg-warning-text);
 }
 .mg-status-warning .mg-status-dot {
     background: #d97706;
@@ -1276,7 +1296,7 @@ iframe[title*="streamlit_antd_components"] {
 
 .mg-status-danger {
     background: rgba(220, 38, 38, 0.1);
-    color: #dc2626;
+    color: var(--mg-danger-text);
 }
 .mg-status-danger .mg-status-dot {
     background: #dc2626;
@@ -1651,22 +1671,22 @@ div[data-testid="column"]:nth-child(4) [data-testid="stMetric"] {
 
 .mg-prod-badge--success {
     background: var(--mg-success-soft);
-    color: var(--mg-success);
+    color: var(--mg-success-text);
 }
 
 .mg-prod-badge--warning {
     background: var(--mg-warning-soft);
-    color: var(--mg-warning);
+    color: var(--mg-warning-text);
 }
 
 .mg-prod-badge--danger {
     background: var(--mg-danger-soft);
-    color: var(--mg-danger);
+    color: var(--mg-danger-text);
 }
 
 .mg-prod-badge--mix {
     background: var(--mg-primary-soft);
-    color: var(--mg-primary);
+    color: var(--mg-primary-text);
 }
 
 .mg-prod-value {
@@ -1756,11 +1776,11 @@ div[data-testid="column"]:nth-child(4) [data-testid="stMetric"] {
     font-feature-settings: 'tnum' 1;
 }
 
-.mg-prod-footer-ok  { color: var(--mg-success); }
-.mg-prod-footer-gap { color: var(--mg-danger); }
+.mg-prod-footer-ok  { color: var(--mg-success-text); }
+.mg-prod-footer-gap { color: var(--mg-danger-text); }
 
-.mg-evol-pos { color: var(--mg-success); font-weight: 700; }
-.mg-evol-neg { color: var(--mg-danger); font-weight: 700; }
+.mg-evol-pos { color: var(--mg-success-text); font-weight: 700; }
+.mg-evol-neg { color: var(--mg-danger-text); font-weight: 700; }
 .mg-evol-neu { color: var(--mg-text-muted); }
 
 /* ── Sparkline inline (SVG) ───────────────────── */
@@ -1802,7 +1822,7 @@ div[data-testid="column"]:nth-child(4) [data-testid="stMetric"] {
 
 .mg-rt-header {
     background: var(--mg-primary);
-    color: #fff;
+    color: var(--mg-on-primary);
     font-size: 0.72rem;
     font-weight: 700;
     letter-spacing: 0.06em;
@@ -1850,7 +1870,7 @@ div[data-testid="column"]:nth-child(4) [data-testid="stMetric"] {
 }
 
 .mg-rt-td--analise {
-    color: var(--mg-primary);
+    color: var(--mg-primary-text);
     font-weight: 600;
 }
 
@@ -2031,7 +2051,7 @@ div[data-testid="column"]:nth-child(4) [data-testid="stMetric"] {
 
 .mg-kpi-gap {
     font-size: clamp(20px, 5.9cqi, 30px);
-    color: var(--mg-danger);
+    color: var(--mg-danger-text);
 }
 
 .mg-kpi-sub {

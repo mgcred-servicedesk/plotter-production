@@ -25,9 +25,12 @@ instância vive **dentro de um iframe**. Duas consequências que não são
 **O único caminho que funciona** é a injeção via JS em
 `ui/theme.py`, que alcança `iframe.contentDocument` e escreve um
 `<style id="mgcred-theme">` dentro de cada iframe. É por isso que aquele
-bloco **hardcoda hex literal** (`tc = isDark ? '#F5F4F2' : '#1F2937'`)
-em vez de usar as vars do design system — não é descuido, é a
-consequência (2) acima.
+bloco recebe as cores em hex (de `_NATIVE_THEME`) em vez de usar as vars
+do design system — não é descuido, é a consequência (2) acima.
+
+O `sac.segmented` da versão atual desenha com Mantine e pega as cores do
+tema nativo. As regras `.ant-segmented*` injetadas não casam com nada
+(medido em 2026-12-03); mire `.mantine-SegmentedControl-*`.
 
 Em 2026-08-18 o stylesheet do pai foi zerado de regras `.ant-*`: eram ~85
 linhas que nunca aplicaram (tabs, divider, segmented). Se você precisa
@@ -388,32 +391,29 @@ st.rerun()  # força rerun após mudança de estado
 
 ## Tema
 
-Sistema de tema via CSS custom properties, implementado em
-`src/dashboard/ui/theme.py`:
+A fonte única é o **tema nativo duplo** do Streamlit (`[theme.light]` e
+`[theme.dark]` em `.streamlit/config.toml`). Ele segue o sistema
+operacional e guarda a escolha no navegador. `src/dashboard/ui/theme.py`
+só acompanha:
 
-- `get_theme_mode()` — modo escolhido: `"light"` | `"dark"` | `"system"`
-  (default `"system"`).
-- `set_theme_mode(mode)` — persiste o modo; invalida tema cacheado se
-  `"system"`.
-- `get_theme()` — tema ativo derivado do mode (`"light"` | `"dark"`).
-  Em `"system"` lê do JS via query param `_theme`.
-- `aplicar_tema(pode_recarregar=...)` — injeta variáveis CSS `--mg-*` e
-  `--st-*` e um script em `st.iframe` (same-origin, alcança
-  `window.parent`). O script:
-  - marca `html[data-theme]`;
-  - tematiza os iframes do `sac` e refaz o observer a cada execução,
-    para tema novo virar cor nova;
-  - no modo "system", recarrega com `?_theme=` quando o tema do SO
-    difere do desenhado.
-- **A recarga só acontece antes do login** (`app.py` passa
-  `pode_recarregar=usuario_logado() is None`): recarregar cria sessão nova
-  do Streamlit e o login se perderia. Toda abertura de página começa na
-  tela de login, e é ali que o tema do SO entra.
-  - Escolher "Sistema" no meio da sessão vale a partir do próximo login.
-  - A navegação parte de um `<script>` criado no documento pai: partindo
-    do iframe, o sandbox do `st.iframe` (sem `allow-top-navigation`) a
-    bloqueia.
-  - Uma chave em `sessionStorage` impede laço de recarga.
+- `get_theme()` — tema deste run (`"light"` | `"dark"`), resolvido em
+  `aplicar_tema()`.
+- `set_theme_mode(mode)` — grava o pedido do toggle (`"light"`, `"dark"`
+  ou `"system"`). Vale por **um** run: o navegador só informa o tema novo
+  (`st.context.theme.type`) na interação seguinte.
+- `aplicar_tema()` — injeta as variáveis `--mg-*` dos dois temas e um
+  script em `st.iframe` (same-origin, alcança `window.parent`). O script:
+  - mantém `html[data-theme]` igual ao tema nativo, sem rerun;
+  - cumpre o pedido do toggle clicando no item do menu nativo, com o menu
+    invisível durante o clique;
+  - clica num botão oculto para refazer gráficos e logo quando o tema
+    muda fora do toggle (um rerun por tema, com trava contra laço);
+  - injeta as cores nos iframes do `sac`.
+- **CSS que só vale num tema** usa `html[data-theme="light"]` ou
+  `html[data-theme="dark"]`, não `if get_theme()` no Python.
+- **Não defina `color-scheme` no CSS do projeto:** o script lê o tema
+  nativo por ele.
+- **Não defina `base` em `[theme]`:** fixa um tema só.
 - **`<script>` em `st.markdown`/`st.html` não executa** (nem falha nem
   avisa). Script vai em `st.iframe`. Catraca:
   `tests/test_ui_theme.py::TestScriptSoEmIframe`.
@@ -427,12 +427,13 @@ Sistema de tema via CSS custom properties, implementado em
   (fade-out por animação CSS, sem rerun). O chamador consome a flag
   `_fresh_login` de `st.session_state`; o módulo não conhece perfil.
 - `CHART_COLORS` / `_CHART_THEME` / `_NATIVE_THEME` — paletas para Plotly
-  e tema nativo. Todas OKLCH-aproximadas em hex (Streamlit não suporta
-  `oklch()` em `config.toml`).
+  e tema nativo (a última é igual ao `config.toml`; um teste trava).
+  Todas OKLCH-aproximadas em hex (Streamlit não suporta `oklch()` em
+  `config.toml`).
 
 `app.py` chama `carregar_estilos_customizados()` e `aplicar_tema()` no
-início de `main()`. O segmented toggle na sidebar (☀/🖥/🌙) alterna entre
-os 3 modos e chama `st.rerun()`. Toda cor de gráfico **deve** vir do
+início de `main()`. O segmented toggle na sidebar (☀/🖥/🌙) grava o pedido
+e chama `st.rerun()`. Toda cor de gráfico **deve** vir do
 `CHART_COLORS` (ver [conventions.md](conventions.md)).
 
 ### Design tokens (CSS custom properties)
@@ -458,7 +459,13 @@ Todos os componentes consomem tokens `--mg-*` definidos em
 **Accent + estados:**
 - `--mg-primary`, `--mg-primary-hover`, `--mg-primary-soft`,
   `--mg-primary-ring`
-- `--mg-success` / `--mg-warning` / `--mg-danger` (+ variantes `-soft`)
+- `--mg-success` / `--mg-warning` / `--mg-danger` (+ variantes `-soft`):
+  **borda, barra e fundo**
+- `--mg-{success,warning,danger,primary}-text`: **texto** de status, com
+  pelo menos 4,5:1 nos dois temas (trava:
+  `tests/test_contraste_tema.py`). No Python, `get_status_text_color`;
+  `get_status_color` devolve hex e serve só para borda e barra.
+- `--mg-on-primary` — texto sobre fundo `--mg-primary`
 
 **Sombras (elevation system em camadas):**
 - `--mg-shadow-xs` — cards em repouso, status widgets
@@ -473,7 +480,8 @@ Todos os componentes consomem tokens `--mg-*` definidos em
   `xl` (24) / `2xl` (32) / `3xl` (48)
 
 Novos componentes **devem** consumir esses tokens; nunca hardcode cores
-ou sombras em CSS ou HTML inline.
+ou sombras em CSS ou HTML inline. Para suavizar texto, use
+`--mg-text-muted` ou `--mg-text-subtle`, não `opacity`.
 
 ### KPI cards (`.mg-prod-card`)
 

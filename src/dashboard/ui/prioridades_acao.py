@@ -25,6 +25,7 @@ from src.dashboard.ui.kpi_cards_reforma import mensagem_regra_mix
 from src.dashboard.ui.colors import (
     get_status_color,
     get_status_bg_color,
+    get_status_text_color,
     get_status_label,
 )
 
@@ -921,14 +922,15 @@ def calcular_planejamento_consultor(
 
 def _render_item_acelerador(nome: str, qtd: int, detalhe: str, is_zero: bool) -> str:
     """Retorna HTML de um item compacto de acelerador."""
-    cor = "#EF4444" if is_zero else "#F59E0B"
-    bg = "#FEF2F2" if is_zero else "#FFFBEB"
+    status = "danger" if is_zero else "warning"
     return (
         f'<div class="mg-prioridade-card" style="'
-        f'border-left-color:{cor}; padding:7px 10px; margin-bottom:5px;">'
+        f'border-left-color:var(--mg-{status}); '
+        f'padding:7px 10px; margin-bottom:5px;">'
         f'<div style="font-size:12px; font-weight:600; color:var(--mg-text);">'
         f"{nome}"
-        f'<span class="mg-prioridade-badge" style="background:{bg}; color:{cor}; '
+        f'<span class="mg-prioridade-badge" style="'
+        f'background:var(--mg-{status}-soft); color:var(--mg-{status}-text); '
         f'font-size:11px; margin-left:6px;">{qtd}</span>'
         f"</div>"
         f'<div style="font-size:11px; color:var(--mg-text-muted); margin-top:2px;">'
@@ -993,20 +995,23 @@ def _render_aceleradores_proprio_coluna(status_list: List[Dict]) -> None:
         meta = s["meta"]
 
         if perc is None:
-            cor = "#6B7280"
-            bg = "#F3F4F6"
+            cor = cor_txt = "var(--mg-text-muted)"
+            bg = "var(--mg-hover-bg)"
             status_txt = "s/ meta configurada"
         elif qtd == 0:
-            cor = "#EF4444"
-            bg = "#FEF2F2"
+            cor = "var(--mg-danger)"
+            cor_txt = "var(--mg-danger-text)"
+            bg = "var(--mg-danger-soft)"
             status_txt = "Zerado — atenção!"
         elif perc < 70:
-            cor = "#F59E0B"
-            bg = "#FFFBEB"
+            cor = "var(--mg-warning)"
+            cor_txt = "var(--mg-warning-text)"
+            bg = "var(--mg-warning-soft)"
             status_txt = f"{perc:.0f}% da meta"
         else:
-            cor = "#10B981"
-            bg = "#F0FDF4"
+            cor = "var(--mg-success)"
+            cor_txt = "var(--mg-success-text)"
+            bg = "var(--mg-success-soft)"
             status_txt = f"{perc:.0f}% da meta ✓"
 
         meta_txt = str(meta) if meta > 0 else "—"
@@ -1016,11 +1021,11 @@ def _render_aceleradores_proprio_coluna(status_list: List[Dict]) -> None:
             f'<div style="display:flex; justify-content:space-between; align-items:center;">'
             f'<span style="font-size:13px; font-weight:600; color:var(--mg-text);">'
             f'{s["icon"]} {s["nome"]}</span>'
-            f'<span style="font-size:14px; font-weight:700; color:{cor}; '
+            f'<span style="font-size:14px; font-weight:700; color:{cor_txt}; '
             f'background:{bg}; padding:2px 8px; border-radius:4px;">'
             f"{qtd} / {meta_txt}</span>"
             f"</div>"
-            f'<div style="font-size:11px; color:{cor}; margin-top:3px; '
+            f'<div style="font-size:11px; color:{cor_txt}; margin-top:3px; '
             f'font-weight:600;">{status_txt}</div>'
             f"</div>"
         )
@@ -1061,10 +1066,11 @@ def _render_planejamento_consultor_coluna(planejamento: Dict) -> None:
             )
     else:
         ritmo_ok = media_atual >= meta_nec
-        cor_ritmo = "#10B981" if ritmo_ok else "#EF4444"
+        status = "success" if ritmo_ok else "danger"
+        cor_ritmo = f"var(--mg-{status}-text)"
         status_ritmo = "No ritmo ✅" if ritmo_ok else "Precisa acelerar ⚠️"
         html_meta = (
-            f'<div class="mg-prioridade-card" style="border-left-color:{cor_ritmo}; '
+            f'<div class="mg-prioridade-card" style="border-left-color:var(--mg-{status}); '
             f"padding:10px 14px; margin-bottom:8px;\">"
             f'<div style="font-size:12px; color:var(--mg-text-muted);">Necessário por DU</div>'
             f'<div style="font-size:18px; font-weight:700; color:{cor_ritmo};">'
@@ -1099,12 +1105,12 @@ def _render_planejamento_consultor_coluna(planejamento: Dict) -> None:
         for item in pipeline:
             s = "s" if item["qtd"] != 1 else ""
             itens_html.append(
-                f'<div class="mg-prioridade-card" style="border-left-color:#6366F1; '
+                f'<div class="mg-prioridade-card" style="border-left-color:var(--mg-primary); '
                 f"padding:8px 12px; margin-bottom:6px;\">"
                 f'<div style="display:flex; justify-content:space-between; align-items:center;">'
                 f'<span style="font-size:12px; font-weight:600; color:var(--mg-text);">'
                 f'{_nome_produto(item["produto"])}</span>'
-                f'<span style="font-size:12px; font-weight:700; color:#6366F1;">'
+                f'<span style="font-size:12px; font-weight:700; color:var(--mg-primary-text);">'
                 f"{formatar_moeda(item['valor'])}</span>"
                 f"</div>"
                 f'<div style="font-size:11px; color:var(--mg-text-muted); margin-top:2px;">'
@@ -1295,6 +1301,7 @@ def render_prioridades_aceleradores(
 def _html_card_produto(i: int, prio: Dict) -> str:
     perc = prio["perc_ating"]
     cor = get_status_color(perc)
+    cor_txt = get_status_text_color(perc)
     bg_cor = get_status_bg_color(perc)
     label = get_status_label(perc)
 
@@ -1305,7 +1312,7 @@ def _html_card_produto(i: int, prio: Dict) -> str:
 
     if qtd_anal and qtd_anal > 0 and perc_sp is not None:
         perc_sp_fmt = f"{perc_sp:.1f}%"
-        cor_sp = get_status_color(perc_sp)
+        cor_sp = get_status_text_color(perc_sp)
         gap_restante = max(0.0, prio["gap_valor"] - valor_anal)
         if perc_sp >= 100:
             linha_analise = (
@@ -1325,9 +1332,9 @@ def _html_card_produto(i: int, prio: Dict) -> str:
     return (
         f'<div class="mg-prioridade-card" style="border-left-color: {cor};">'
         f'<div style="display: flex; align-items: center;">'
-        f'<span class="mg-prioridade-numero" style="background: {cor};">{i}</span>'
+        f'<span class="mg-prioridade-numero" style="background: {cor_txt};">{i}</span>'
         f'<span class="mg-prioridade-titulo">{_nome_produto(prio["produto"])}'
-        f'<span class="mg-prioridade-badge" style="background: {bg_cor}; color: {cor};">'
+        f'<span class="mg-prioridade-badge" style="background: {bg_cor}; color: {cor_txt};">'
         f"{formatar_percentual(perc)} · {label}</span></span></div>"
         f'<div class="mg-prioridade-detalhe">Falta: {formatar_moeda(prio["gap_valor"])}</div>'
         f"{linha_analise}"
@@ -1338,6 +1345,7 @@ def _html_card_produto(i: int, prio: Dict) -> str:
 def _html_card_loja(i: int, prio: Dict) -> str:
     perc = prio["perc_ating"]
     cor = get_status_color(perc)
+    cor_txt = get_status_text_color(perc)
     bg_cor = get_status_bg_color(perc)
     label = get_status_label(perc)
     regiao_label = f" ({prio['regiao']})" if prio.get("regiao") else ""
@@ -1348,7 +1356,7 @@ def _html_card_loja(i: int, prio: Dict) -> str:
     if cons_bp:
         partes = []
         for p in cons_bp:
-            cor_c = get_status_color(p["perc_media"])
+            cor_c = get_status_text_color(p["perc_media"])
             partes.append(
                 f"{p['consultor']} <span style='color:{cor_c};'>({p['perc_media']:.0f}% da média)</span>"
             )
@@ -1361,7 +1369,7 @@ def _html_card_loja(i: int, prio: Dict) -> str:
     if prods_bp:
         partes_p = []
         for p in prods_bp:
-            cor_p = get_status_color(p["perc"])
+            cor_p = get_status_text_color(p["perc"])
             partes_p.append(
                 f"{p['produto']} <span style='color:{cor_p};'>({p['perc']:.0f}%)</span>"
             )
@@ -1373,9 +1381,9 @@ def _html_card_loja(i: int, prio: Dict) -> str:
     return (
         f'<div class="mg-prioridade-card" style="border-left-color: {cor};">'
         f'<div style="display: flex; align-items: center;">'
-        f'<span class="mg-prioridade-numero" style="background: {cor};">{i}</span>'
+        f'<span class="mg-prioridade-numero" style="background: {cor_txt};">{i}</span>'
         f'<span class="mg-prioridade-titulo">{prio["loja"]}{regiao_label}'
-        f'<span class="mg-prioridade-badge" style="background: {bg_cor}; color: {cor};">'
+        f'<span class="mg-prioridade-badge" style="background: {bg_cor}; color: {cor_txt};">'
         f"{formatar_percentual(perc)} · {label}</span></span></div>"
         f'<div class="mg-prioridade-detalhe">'
         f"Realizado: {formatar_moeda(prio['valor'])} / Meta: {formatar_moeda(prio['meta'])}"
@@ -1388,6 +1396,7 @@ def _html_card_loja(i: int, prio: Dict) -> str:
 def _html_card_regiao(i: int, prio: Dict) -> str:
     perc = prio["perc_ating"]
     cor = get_status_color(perc)
+    cor_txt = get_status_text_color(perc)
     bg_cor = get_status_bg_color(perc)
     label = get_status_label(perc)
 
@@ -1397,7 +1406,7 @@ def _html_card_regiao(i: int, prio: Dict) -> str:
     if lojas_bp:
         partes = []
         for p in lojas_bp:
-            cor_l = get_status_color(p["perc_media"])
+            cor_l = get_status_text_color(p["perc_media"])
             partes.append(
                 f"{p['loja']} <span style='color:{cor_l};'>({p['perc_media']:.0f}% da média)</span>"
             )
@@ -1410,7 +1419,7 @@ def _html_card_regiao(i: int, prio: Dict) -> str:
     if prods_bp:
         partes_p = []
         for p in prods_bp:
-            cor_p = get_status_color(p["perc"])
+            cor_p = get_status_text_color(p["perc"])
             partes_p.append(
                 f"{p['produto']} <span style='color:{cor_p};'>({p['perc']:.0f}%)</span>"
             )
@@ -1422,9 +1431,9 @@ def _html_card_regiao(i: int, prio: Dict) -> str:
     return (
         f'<div class="mg-prioridade-card" style="border-left-color: {cor};">'
         f'<div style="display: flex; align-items: center;">'
-        f'<span class="mg-prioridade-numero" style="background: {cor};">{i}</span>'
+        f'<span class="mg-prioridade-numero" style="background: {cor_txt};">{i}</span>'
         f'<span class="mg-prioridade-titulo">{prio["regiao"]}'
-        f'<span class="mg-prioridade-badge" style="background: {bg_cor}; color: {cor};">'
+        f'<span class="mg-prioridade-badge" style="background: {bg_cor}; color: {cor_txt};">'
         f"{formatar_percentual(perc)} · {label}</span></span></div>"
         f'<div class="mg-prioridade-detalhe">'
         f"Realizado: {formatar_moeda(prio['valor'])} / Meta: {formatar_moeda(prio['meta'])}"
@@ -1437,6 +1446,7 @@ def _html_card_regiao(i: int, prio: Dict) -> str:
 def _html_card_consultor(i: int, prio: Dict) -> str:
     perc = prio["perc_media"]
     cor = get_status_color(perc)
+    cor_txt = get_status_text_color(perc)
     bg_cor = get_status_bg_color(perc)
     loja_label = f" · {prio['loja']}" if prio.get("loja") else ""
 
@@ -1446,7 +1456,7 @@ def _html_card_consultor(i: int, prio: Dict) -> str:
     if prods_bp:
         partes_p = []
         for p in prods_bp:
-            cor_p = get_status_color(p["perc"])
+            cor_p = get_status_text_color(p["perc"])
             partes_p.append(
                 f"{p['produto']} <span style='color:{cor_p};'>({p['perc']:.0f}%)</span>"
             )
@@ -1459,7 +1469,7 @@ def _html_card_consultor(i: int, prio: Dict) -> str:
     if ind_bp:
         partes_i = []
         for p in ind_bp:
-            cor_i = get_status_color(p["perc"])
+            cor_i = get_status_text_color(p["perc"])
             partes_i.append(
                 f"{p['icon']} {p['indicador']} "
                 f"<span style='color:{cor_i};'>({p['perc']:.0f}%)</span>"
@@ -1472,9 +1482,9 @@ def _html_card_consultor(i: int, prio: Dict) -> str:
     return (
         f'<div class="mg-prioridade-card" style="border-left-color: {cor};">'
         f'<div style="display: flex; align-items: center;">'
-        f'<span class="mg-prioridade-numero" style="background: {cor};">{i}</span>'
+        f'<span class="mg-prioridade-numero" style="background: {cor_txt};">{i}</span>'
         f'<span class="mg-prioridade-titulo">{prio["consultor"]}'
-        f'<span class="mg-prioridade-badge" style="background: {bg_cor}; color: {cor};">'
+        f'<span class="mg-prioridade-badge" style="background: {bg_cor}; color: {cor_txt};">'
         f"{formatar_percentual(perc)} da média</span></span></div>"
         f'<div class="mg-prioridade-detalhe">'
         f"{loja_label} · Realizado: {formatar_moeda(prio['valor'])}"
@@ -1623,8 +1633,8 @@ def render_prioridades_acao(
         justify-content: center;
         width: 28px;
         height: 28px;
-        background: var(--mg-primary);
-        color: white;
+        background: var(--mg-primary-text);
+        color: var(--mg-surface);
         font-size: 14px;
         font-weight: 700;
         border-radius: 50%;
@@ -1820,12 +1830,12 @@ def render_prioridades_acao(
                         padding: 16px 20px; border-radius: 12px;
                         margin-top: 16px;">
                 <div style="font-size: 14px; font-weight: 600;
-                            color: var(--mg-primary);
+                            color: var(--mg-primary-text);
                             margin-bottom: 8px;">
                     💡 Ações Recomendadas para Hoje:
                 </div>
                 <ul style="margin: 0; padding-left: 20px;
-                           color: var(--mg-primary);">
+                           color: var(--mg-text);">
                     {itens}
                 </ul>
             </div>

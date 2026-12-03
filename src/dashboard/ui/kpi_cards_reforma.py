@@ -45,7 +45,6 @@ from src.dashboard.kpis.prestamista import (
 )
 from src.dashboard.permissions import pode_ver
 from src.dashboard.ui.colors import (
-    StatusColors,
     get_status_full,
     get_churn_status,
     get_ritmo_status,
@@ -238,7 +237,7 @@ def render_kpis_principais(
         card_gap = f"""
             <div class="mg-kpi-hero" style="flex: 1;">
                 <div class="mg-kpi-label">🎯 Falta para Meta</div>
-                <div class="mg-kpi-valor" style="color: #10A37F;">✓ Meta Atingida</div>
+                <div class="mg-kpi-valor" style="color: var(--mg-success-text);">✓ Meta Atingida</div>
                 <div class="mg-kpi-sub" style="font-size: 14px;">
                     +{_formatar_valor_moeda_total(total_vendas - meta_mix)} acima
                 </div>
@@ -475,7 +474,7 @@ def render_bloco_media_projecao(
     "Meta atingida" so com o total e cada produto na meta, e o
     "Necessário" sai da soma do que falta em cada produto.
     """
-    from src.dashboard.ui.colors import get_status_color
+    from src.dashboard.ui.colors import get_status_text_color
 
     projecao = kpis.get("projecao", 0)
     meta_mix = kpis.get("meta_mix", 1)
@@ -509,7 +508,7 @@ def render_bloco_media_projecao(
     # Cores por status
     cor_media, emoji_media, status_texto = get_ritmo_status(desvio)
     cor_proj = (
-        get_status_color(perc_proj) if meta_mix > 0 else "var(--mg-text)"
+        get_status_text_color(perc_proj) if meta_mix > 0 else "var(--mg-text)"
     )
     projecao_fmt = (
         f"{formatar_moeda_compacta(projecao)} ({formatar_percentual(perc_proj)})"
@@ -537,12 +536,15 @@ def render_bloco_media_projecao(
     elif meta_atingida:
         msg_desvio = "Meta atingida"
     elif periodo_encerrado:
+        # Sem dia útil restante a média necessária é 0, e o desvio 0 saía
+        # como "na média" (verde).
+        cor_media = "var(--mg-danger-text)"
         msg_desvio = "Período encerrado — meta não atingida"
     elif regra_proj["pendentes"]:
         # O ritmo total pode sobrar num produto e faltar em outro: a
         # média geral "acima do necessário" escondia isso. Produto
         # projetado abaixo da meta = ritmo dele abaixo do necessário.
-        cor_media = StatusColors.DANGER
+        cor_media = "var(--mg-danger-text)"
         msg_desvio = (
             "Ritmo abaixo do necessário em: "
             f"{nomes_pendentes_mix(regra_proj)}"
@@ -660,7 +662,7 @@ def _calcular_indicador_media(
     Retorna: (emoji, cor, label, descricao)
     """
     if media_org <= 0:
-        return "➡️", "#6B7280", "—", "Sem dados"
+        return "➡️", "var(--mg-text-muted)", "—", "Sem dados"
 
     razao = valor_atual / media_org
     perc_diff = (razao - 1) * 100
@@ -668,21 +670,21 @@ def _calcular_indicador_media(
     if razao >= 1.10:
         return (
             "🟢",
-            "#10A37F",
+            "var(--mg-success-text)",
             f"+{perc_diff:.0f}%",
             "Acima da média",
         )
     elif razao <= 0.90:
         return (
             "🔴",
-            "#EF4444",
+            "var(--mg-danger-text)",
             f"{perc_diff:.0f}%",
             "Abaixo da média",
         )
     else:
         return (
             "🟡",
-            "#F59E0B",
+            "var(--mg-warning-text)",
             f"{perc_diff:+.0f}%",
             "Na média",
         )
@@ -758,9 +760,9 @@ def render_cards_produto_mix(
             else:
                 perc = float(prod.get("perc_atingido", 0) or 0)
                 cor = (
-                    "#10A37F" if perc >= 100
-                    else "#F59E0B" if perc >= 70
-                    else "#EF4444"
+                    "var(--mg-success-text)" if perc >= 100
+                    else "var(--mg-warning-text)" if perc >= 70
+                    else "var(--mg-danger-text)"
                 )
                 linha_comparativo = (
                     f"Atingimento: <span style='color: {cor}; font-weight: 600;'>"
@@ -768,9 +770,9 @@ def render_cards_produto_mix(
                 )
 
         cor_proj = (
-            "#10A37F" if perc_proj >= 100
-            else "#F59E0B" if perc_proj >= 70
-            else "#EF4444"
+            "var(--mg-success-text)" if perc_proj >= 100
+            else "var(--mg-warning-text)" if perc_proj >= 70
+            else "var(--mg-danger-text)"
         )
         cards_html.append(
             # `flex:1 0 <basis>` (grow 1, shrink 0): em telas largas os
@@ -915,6 +917,22 @@ def _render_barra_reconquista(barra_esq: str, barra_dir: str, cor_barra: str) ->
     )
 
 
+def _cor_texto_faixa(faixa: Dict) -> str:
+    """Cor de texto da faixa de prêmio/deflator.
+
+    O hex de ``faixa["cor"]`` (kpis/reconquista.py) não tem contraste
+    para texto; a faixa é traduzida em token pelo ajuste.
+    """
+    ajuste = faixa.get("ajuste_pct")
+    if ajuste is None:
+        return "var(--mg-text)"
+    if ajuste == 0:
+        return "var(--mg-text-muted)"
+    if ajuste > 0:
+        return "var(--mg-success-text)"
+    return "var(--mg-danger-text)" if ajuste <= -20 else "var(--mg-warning-text)"
+
+
 def _sub_promessas_v3(totais: Dict) -> str:
     """Subtexto do card Promessas na V3 (Promessa Diaria, PROMESSA_OK).
 
@@ -943,11 +961,11 @@ def _sub_promessas_v3(totais: Dict) -> str:
         else f"{int(efetivadas):,} já efetivadas (liga)"
     )
 
-    linhas = [linha_retorno, f'<span style="opacity: 0.8;">{linha_efet}</span>']
+    linhas = [linha_retorno, f'<span style="color: var(--mg-text-subtle);">{linha_efet}</span>']
     nao_elegiveis = int(totais.get("nao_elegiveis") or 0)
     if nao_elegiveis > 0:
         linhas.append(
-            f'<span style="opacity: 0.8;">+{nao_elegiveis:,} não '
+            f'<span style="color: var(--mg-text-subtle);">+{nao_elegiveis:,} não '
             f'elegíveis fora da conta</span>'
         )
     return "<br>".join(linhas)
@@ -1083,7 +1101,7 @@ def render_cards_reconquista(
     faixa_agregada = totais.get("faixa_agregada")
     conversao = float(totais.get("conversao", 0.0))
     faixa = totais.get("faixa") or {}
-    cor_faixa = faixa.get("cor", "var(--mg-text)")
+    cor_faixa = _cor_texto_faixa(faixa)
     faixa_rotulo = faixa.get("rotulo", "—")
 
     pct_efet = efet / total * 100 if total else 0.0
@@ -1097,9 +1115,9 @@ def render_cards_reconquista(
     if prom_ant > 0:
         var_prom = (prom - prom_ant) / prom_ant * 100
         if var_prom > 0:
-            seta_prom, cor_prom = "▲", "#10A37F"
+            seta_prom, cor_prom = "▲", "var(--mg-success-text)"
         elif var_prom < 0:
-            seta_prom, cor_prom = "▼", "#E5484D"
+            seta_prom, cor_prom = "▼", "var(--mg-danger-text)"
         else:
             seta_prom, cor_prom = "→", "var(--mg-text-muted)"
         var_prom_html = (
@@ -1107,9 +1125,9 @@ def render_cards_reconquista(
             f'{seta_prom} {abs(var_prom):.1f}%</span> vs período ant.'
         )
     elif prom > 0:
-        var_prom_html = '<span style="opacity: 0.8;">novo vs período ant.</span>'
+        var_prom_html = '<span style="color: var(--mg-text-subtle);">novo vs período ant.</span>'
     else:
-        var_prom_html = '<span style="opacity: 0.8;">— vs período ant.</span>'
+        var_prom_html = '<span style="color: var(--mg-text-subtle);">— vs período ant.</span>'
 
     if liga_sem_dado:
         card_efet = _card_contexto(
@@ -1120,7 +1138,7 @@ def render_cards_reconquista(
                 if liga_status == LIGA_NAO_IMPORTADA
                 else "Falha ao carregar a liga"
             )
-            + f'<br><span style="opacity: 0.8;">{apur_label}</span>',
+            + f'<br><span style="color: var(--mg-text-subtle);">{apur_label}</span>',
         )
     elif em_liga:
         # Sem base total na liga: so a quantidade (sem conversao/faixa
@@ -1131,7 +1149,7 @@ def render_cards_reconquista(
             f"{efet:,}",
             (
                 f'Contabilizadas pela liga · {apur_label}'
-                f'<br><span style="opacity: 0.8;">{nao_contab:,} '
+                f'<br><span style="color: var(--mg-text-subtle);">{nao_contab:,} '
                 f'listadas não contabilizadas</span>'
             ),
         )
@@ -1142,7 +1160,7 @@ def render_cards_reconquista(
             (
                 f'<strong style="color: {cor_faixa};">{pct_efet:.1f}%</strong> '
                 f'de conversão'
-                f'<br><span style="opacity: 0.8;">sobre {total} elegíveis</span>'
+                f'<br><span style="color: var(--mg-text-subtle);">sobre {total} elegíveis</span>'
             ),
             valor_style=f' style="color: {cor_faixa};"',
         )
@@ -1153,12 +1171,12 @@ def render_cards_reconquista(
     sub_prom = f'{pct_prom:.1f}% · {var_prom_html}'
     if em_liga:
         sub_prom += (
-            f'<br><span style="opacity: 0.8;">sobre {total} elegíveis '
+            f'<br><span style="color: var(--mg-text-subtle);">sobre {total} elegíveis '
             f'de {ref_label}</span>'
         )
     else:
         sub_prom += (
-            f'<br><span style="opacity: 0.8;">Se efetivadas: '
+            f'<br><span style="color: var(--mg-text-subtle);">Se efetivadas: '
             f'<strong>{taxa_potencial:.1f}%</strong> da base</span>'
         )
     if promessa_sem_dado:
@@ -1170,7 +1188,7 @@ def render_cards_reconquista(
                 if promessa_status == PROMESSA_NAO_IMPORTADA
                 else "Falha ao carregar a Promessa Diária"
             )
-            + f'<br><span style="opacity: 0.8;">{apur_label}</span>',
+            + f'<br><span style="color: var(--mg-text-subtle);">{apur_label}</span>',
         )
     elif em_promessa_v3:
         card_prom = _card_contexto(
@@ -1192,7 +1210,7 @@ def render_cards_reconquista(
             "—",
             (
                 "Falha ao carregar a Cobrança Consignável"
-                '<br><span style="opacity: 0.8;">Acelerador combinado: '
+                '<br><span style="color: var(--mg-text-subtle);">Acelerador combinado: '
                 '<strong>—</strong> com Efetivadas</span>'
             ),
         )
@@ -1202,7 +1220,7 @@ def render_cards_reconquista(
             f"{consignavel:,}",
             (
                 'Contrato Novo · BMG · propostas pagas'
-                f'<br><span style="opacity: 0.8;">Acelerador combinado: '
+                f'<br><span style="color: var(--mg-text-subtle);">Acelerador combinado: '
                 f'<strong>{acelerador_txt}</strong> com Efetivadas</span>'
             ),
         )
@@ -1221,7 +1239,9 @@ def render_cards_reconquista(
     #    antigo (% de conversão + `_faixa_premio_conversao`).
     if acelerador_perfil == "consultor" and faixa_agregada is not None:
         alerta_deflator = bool(faixa_agregada.get("is_deflator", False))
-        cor_barra = "#E5484D" if alerta_deflator else "var(--mg-text)"
+        cor_barra = (
+            "var(--mg-danger-text)" if alerta_deflator else "var(--mg-text)"
+        )
         barra_esq = (
             '<div style="font-size:12px; color:var(--mg-text-muted);">'
             '🎯 Reconquistas + Cobrança Consignável</div>'
@@ -1402,9 +1422,9 @@ def _render_previa_reconquista(prox: Optional[Dict]) -> None:
         efet_valor_style = ''
         efet_sub = f'{pct_efet:.1f}% da base'
     else:
-        efet_valor_style = ' style="opacity: 0.55;"'
+        efet_valor_style = ' style="color: var(--mg-text-subtle);"'
         efet_sub = (
-            '<span style="opacity: 0.8;">consolida após a virada da maciça'
+            '<span style="color: var(--mg-text-subtle);">consolida após a virada da maciça'
             '</span>'
         )
 
@@ -1426,7 +1446,7 @@ def _render_previa_reconquista(prox: Optional[Dict]) -> None:
         f"{prom:,}",
         (
             f'{pct_prom:.1f}% da base'
-            f'<br><span style="opacity: 0.8;">Se efetivadas: '
+            f'<br><span style="color: var(--mg-text-subtle);">Se efetivadas: '
             f'<strong>{taxa_potencial:.1f}%</strong> da base</span>'
         ),
     )
@@ -1469,9 +1489,9 @@ def _render_previa_reconquista(prox: Optional[Dict]) -> None:
 # Cor e marcador do semaforo do IPV (meta/alerta vem do banco, por
 # periodo — ver kpis/prestamista.py).
 _COR_SEMAFORO = {
-    SEMAFORO_VERDE: StatusColors.SUCCESS,
-    SEMAFORO_AMARELO: StatusColors.WARNING,
-    SEMAFORO_VERMELHO: StatusColors.DANGER,
+    SEMAFORO_VERDE: "var(--mg-success-text)",
+    SEMAFORO_AMARELO: "var(--mg-warning-text)",
+    SEMAFORO_VERMELHO: "var(--mg-danger-text)",
 }
 _ICONE_SEMAFORO = {
     SEMAFORO_VERDE: "🟢",
@@ -1607,10 +1627,10 @@ def render_cards_prestamista(
     card_seg = _card_contexto(
         "✅ Seguros ativos",
         f"{seg:,}",
-        f'<span style="opacity: 0.8;">de {eleg:,} elegíveis</span>',
+        f'<span style="color: var(--mg-text-subtle);">de {eleg:,} elegíveis</span>',
     )
     du_txt = (
-        f'<span style="opacity: 0.8;">{du_decorridos} de '
+        f'<span style="color: var(--mg-text-subtle);">{du_decorridos} de '
         f"{du_total} DU</span>"
     )
     if meta and ipv is not None:

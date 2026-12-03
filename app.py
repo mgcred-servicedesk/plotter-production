@@ -231,14 +231,11 @@ def _render_aviso_pontuacao_fallback(df_pontos: pd.DataFrame) -> None:
 def main():
     """Funcao principal do dashboard."""
     carregar_estilos_customizados()
-    # Recarga para o tema do SO (modo "system") so antes do login:
-    # recarregar e sessao nova do Streamlit, e o login se perderia.
-    aplicar_tema(pode_recarregar=usuario_logado() is None)
+    aplicar_tema()
 
-    # Camada complementar Aurora — só no modo claro,
-    # SEMPRE depois de aplicar_tema() (sobrescreve tokens).
-    if get_theme() == "light":
-        aplicar_tema_claro_avancado()
+    # Camada complementar Aurora — o próprio CSS a restringe ao modo
+    # claro, para a página virar de tema sem rerun.
+    aplicar_tema_claro_avancado()
 
     # ── Autenticacao ──────────────────────────────
     if not tela_login():

@@ -6,6 +6,9 @@ Padronização:
 - Amarelo → atenção (60-99%)
 - Vermelho → crítico (< 60%)
 - Azul → neutro/informativo
+
+Borda e barra usam o hex de ``StatusColors``. Texto e fundo usam os tokens
+``--mg-*`` de ``ui/theme.py``, que mudam com o tema e garantem contraste.
 """
 
 from typing import Tuple
@@ -50,7 +53,10 @@ class StatusColors:
 
 def get_status_color(perc_atingimento: float) -> str:
     """
-    Retorna cor hexadecimal baseada no percentual de atingimento.
+    Retorna cor hexadecimal de BORDA/BARRA pelo percentual de atingimento.
+
+    Para texto, use ``get_status_text_color``: estes tons têm pouco
+    contraste no tema claro.
 
     Args:
         perc_atingimento: Percentual de atingimento (0-100+)
@@ -67,23 +73,23 @@ def get_status_color(perc_atingimento: float) -> str:
 
 
 def get_status_bg_color(perc_atingimento: float) -> str:
-    """Retorna cor de background (light) para o status."""
+    """Retorna cor de background (suave) para o status."""
     if perc_atingimento >= 100:
-        return StatusColors.SUCCESS_LIGHT
+        return "var(--mg-success-soft)"
     elif perc_atingimento >= 60:
-        return StatusColors.WARNING_LIGHT
+        return "var(--mg-warning-soft)"
     else:
-        return StatusColors.DANGER_LIGHT
+        return "var(--mg-danger-soft)"
 
 
 def get_status_text_color(perc_atingimento: float) -> str:
-    """Retorna cor de texto (dark) para o status."""
+    """Retorna cor de texto para o status."""
     if perc_atingimento >= 100:
-        return StatusColors.SUCCESS_DARK
+        return "var(--mg-success-text)"
     elif perc_atingimento >= 60:
-        return StatusColors.WARNING_DARK
+        return "var(--mg-warning-text)"
     else:
-        return StatusColors.DANGER_DARK
+        return "var(--mg-danger-text)"
 
 
 def get_status_emoji(perc_atingimento: float) -> str:
@@ -110,16 +116,16 @@ def get_status_label(perc_atingimento: float) -> str:
 
 def get_status_full(perc_atingimento: float) -> Tuple[str, str, str, str]:
     """
-    Retorna tupla completa: (cor, bg, emoji, label)
+    Retorna tupla completa: (cor do texto, bg, emoji, label)
 
     Args:
         perc_atingimento: Percentual de atingimento
 
     Returns:
-        Tuple: (cor_principal, cor_bg, emoji, label)
+        Tuple: (cor_texto, cor_bg, emoji, label)
     """
     return (
-        get_status_color(perc_atingimento),
+        get_status_text_color(perc_atingimento),
         get_status_bg_color(perc_atingimento),
         get_status_emoji(perc_atingimento),
         get_status_label(perc_atingimento),
@@ -138,14 +144,14 @@ def get_churn_status(indice_perda: float) -> Tuple[str, str, str]:
         indice_perda: Percentual de perda (0-100)
 
     Returns:
-        Tuple: (cor, emoji, nivel_texto)
+        Tuple: (cor do texto, emoji, nivel_texto)
     """
     if indice_perda < 15:
-        return (StatusColors.SUCCESS, "🟢", "Baixo")
+        return ("var(--mg-success-text)", "🟢", "Baixo")
     elif indice_perda < 25:
-        return (StatusColors.WARNING, "🟡", "Moderado")
+        return ("var(--mg-warning-text)", "🟡", "Moderado")
     else:
-        return (StatusColors.DANGER, "🔴", "Alto")
+        return ("var(--mg-danger-text)", "🔴", "Alto")
 
 
 # ═══════════════════════════════════════════════════════
@@ -160,14 +166,14 @@ def get_ritmo_status(desvio_percentual: float) -> Tuple[str, str, str]:
         desvio_percentual: Desvio da média necessária (ex: -36 para 36% abaixo)
 
     Returns:
-        Tuple: (cor, emoji, status_texto)
+        Tuple: (cor do texto, emoji, status_texto)
     """
     if desvio_percentual >= 0:
-        return (StatusColors.SUCCESS, "✓", "Na média")
+        return ("var(--mg-success-text)", "✓", "Na média")
     elif desvio_percentual >= -20:
-        return (StatusColors.WARNING, "⚠", "Atenção")
+        return ("var(--mg-warning-text)", "⚠", "Atenção")
     else:
-        return (StatusColors.DANGER, "🔴", "Abaixo da média")
+        return ("var(--mg-danger-text)", "🔴", "Abaixo da média")
 
 
 # ═══════════════════════════════════════════════════════
@@ -186,7 +192,7 @@ def get_gradient_bar_css(perc_atingimento: float) -> str:
 
 def get_status_badge_css(perc_atingimento: float) -> str:
     """Retorna CSS inline para badge de status."""
-    cor = get_status_color(perc_atingimento)
+    cor = get_status_text_color(perc_atingimento)
     bg = get_status_bg_color(perc_atingimento)
     return f"""
         background-color: {bg};

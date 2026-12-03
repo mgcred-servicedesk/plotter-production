@@ -74,3 +74,10 @@ Nenhum.
 - [Notas do Streamlit](https://github.com/streamlit/streamlit/releases)
 - [pandas 3.1](https://pandas.pydata.org/docs/whatsnew/v3.1.0.html)
 - [patterns/validar-refactor-de-ui-com-apptest.md](../patterns/validar-refactor-de-ui-com-apptest.md)
+
+## Status dos follow-ups (2026-12-03)
+
+> Seção anexada ao fim (append-only).
+
+- **`refresh_mode="background"`:** recusado pelo usuário. A defasagem dos
+  dados é pior do que a espera na recarga. O cache fica como está.

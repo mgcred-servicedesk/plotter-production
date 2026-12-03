@@ -377,7 +377,9 @@ def _preparar_exibicao_br(
     return df_conv, formatos, config_datas
 
 
-_HIGHLIGHT_BG = "#fffbeb"   # amber-50 — linha destacada
+# Linha destacada. Translucido: soma com o fundo da tabela e serve aos dois
+# temas, com a cor de texto padrao de cada um.
+_HIGHLIGHT_BG = "rgba(251, 191, 36, 0.18)"
 _HIGHLIGHT_STYLE = f"background-color: {_HIGHLIGHT_BG}; font-weight: 600;"
 
 

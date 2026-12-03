@@ -47,10 +47,7 @@ from src.dashboard.loaders import (
     carregar_ultimo_periodo,
 )
 from src.dashboard.rls import aplicar_rls
-from src.dashboard.ui.theme import (
-    get_theme_mode,
-    set_theme_mode,
-)
+from src.dashboard.ui.theme import set_theme_mode
 from src.shared.texto import normalizar_nome
 from src.dashboard.components.divisor import divisor
 
@@ -58,15 +55,13 @@ from src.dashboard.components.divisor import divisor
 def render_theme_toggle() -> None:
     """Segmented 3-state: light / system / dark.
 
-    Renderiza tres botoes horizontais estilo macOS. O
-    botao correspondente ao ``theme_mode`` atual recebe
-    ``type='primary'``. Ao clicar, persiste via
-    ``set_theme_mode`` e rerun.
+    Renderiza tres botoes horizontais estilo macOS. Ao clicar, grava o
+    pedido via ``set_theme_mode`` e faz rerun. Repetir o modo atual
+    tambem vale: so o navegador sabe qual tema esta ativo.
     """
-    current = get_theme_mode()
     opcoes = [
         ("light", ":material/light_mode:", "Claro"),
-        ("system", ":material/computer:", "Sistema"),
+        ("system", ":material/computer:", "do navegador ou do sistema"),
         ("dark", ":material/dark_mode:", "Escuro"),
     ]
     st.markdown(
@@ -82,9 +77,8 @@ def render_theme_toggle() -> None:
                 help=f"Tema {label}",
                 width="stretch",
             ):
-                if mode != current:
-                    set_theme_mode(mode)
-                    st.rerun()
+                set_theme_mode(mode)
+                st.rerun()
 
 
 def render_sidebar_usuario():

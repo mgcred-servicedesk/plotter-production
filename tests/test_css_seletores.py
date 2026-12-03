@@ -1,5 +1,6 @@
 """
-Seletores de ``assets/dashboard_style.css`` contra o Streamlit instalado.
+Seletores do CSS do dashboard contra o Streamlit instalado: o stylesheet
+``assets/dashboard_style.css`` e os temas em ``src/dashboard/ui``.
 
 CSS com seletor que não casa não falha nem avisa: só deixa de aplicar.
 Foi assim que as pills de navegação ficaram com o estilo padrão do
@@ -7,8 +8,8 @@ Streamlit desde o upgrade para a 1.66 — as regras miravam
 ``[data-testid="stBaseButton-pills"]``, que a versão nova não gera mais
 (medido no navegador em 2026-12-02; progress do dia).
 
-A catraca lê o bundle JS do frontend **instalado** e exige que todo
-``data-testid`` citado no stylesheet exista nele. O próximo upgrade que
+A catraca lê o bundle JS do frontend **instalado** e exige que exista
+nele todo ``data-testid`` citado nesse CSS. O próximo upgrade que
 renomear um testid quebra este teste, em vez de quebrar a tela calado.
 """
 import re
@@ -17,7 +18,14 @@ from pathlib import Path
 import pytest
 import streamlit
 
-_CSS = Path(__file__).resolve().parent.parent / "assets" / "dashboard_style.css"
+from src.dashboard.ui.theme import _ITEM_MENU_TEMA
+
+_RAIZ = Path(__file__).resolve().parent.parent
+_CSS = _RAIZ / "assets" / "dashboard_style.css"
+_TEMAS = [
+    _RAIZ / "src" / "dashboard" / "ui" / "theme.py",
+    _RAIZ / "src" / "dashboard" / "ui" / "theme_claro_avancado.py",
+]
 _BUNDLE_DIR = Path(streamlit.__file__).parent / "static" / "static" / "js"
 
 # Mortos ANTES desta catraca, deixados para decisão (não apagar código
@@ -37,22 +45,28 @@ def bundle() -> str:
     )
 
 
-def _css_sem_comentarios() -> str:
+def _css_sem_comentarios(arquivo: Path = _CSS) -> str:
     """Comentario pode citar seletor antigo de proposito (historico)."""
-    return re.sub(r"/\*.*?\*/", "", _CSS.read_text(encoding="utf-8"), flags=re.S)
+    return re.sub(
+        r"/\*.*?\*/", "", arquivo.read_text(encoding="utf-8"), flags=re.S
+    )
 
 
 def _testids_do_css() -> set[str]:
-    return set(
-        re.findall(r'data-testid="?([A-Za-z0-9_-]+)"?\]', _css_sem_comentarios())
-    )
+    return {
+        t
+        for arquivo in (_CSS, *_TEMAS)
+        for t in re.findall(
+            r'data-testid="?([A-Za-z0-9_-]+)"?\]', _css_sem_comentarios(arquivo)
+        )
+    }
 
 
 @pytest.mark.unit
 class TestSeletoresDoStylesheet:
     def test_detector_acha_os_testids(self):
         """Sanidade: um detector vazio faria a catraca passar."""
-        assert "stButtonGroup" in _testids_do_css()
+        assert {"stButtonGroup", "stThemeSwitcher"} <= _testids_do_css()
 
     def test_todo_testid_existe_no_streamlit_instalado(self, bundle):
         ausentes = {t for t in _testids_do_css() if t not in bundle}
@@ -65,3 +79,12 @@ class TestSeletoresDoStylesheet:
         assert 'button[data-variant="pills"][aria-checked="true"]' in css
         assert "stBaseButton-pills" not in css
         assert "data-variant" in bundle and "aria-checked" in bundle
+
+    def test_item_de_tema_do_menu_nativo(self, bundle):
+        """O toggle aciona ``stMainMenuItem-theme-<rótulo>``, que o
+        Streamlit monta em pedaços: não existe literal no bundle."""
+        assert "stMainMenuItem-theme-" in _TEMAS[0].read_text(encoding="utf-8")
+        assert "`stMainMenuItem-${" in bundle
+        assert "`theme-${" in bundle
+        for rotulo in _ITEM_MENU_TEMA.values():
+            assert f"label:`{rotulo}`" in bundle

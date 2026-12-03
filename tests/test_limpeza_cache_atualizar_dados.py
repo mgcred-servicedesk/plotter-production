@@ -158,7 +158,6 @@ class TestBotaoNoApp:
             "nome": "Teste", "perfil": perfil, "escopo": ["HELP TESTE"],
         }
         at.session_state["periodo_padrao_carregado"] = True
-        at.session_state["theme_mode"] = "light"
         if visualizar_como:
             at.session_state["visualizar_como"] = visualizar_como
         at.run()

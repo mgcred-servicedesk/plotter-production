@@ -292,6 +292,18 @@ class TestRenderParaOndeEstamosIndo:
         )
         assert "Meta atingida" in html
 
+    def test_periodo_encerrado_sem_meta_sai_em_vermelho(self):
+        """Sem dia útil restante o desvio é 0, que saía verde."""
+        html = _html(
+            _script_bloco_media_projecao,
+            _kpis(TOTAL_148K, META_MIX_130K, du_restantes=0),
+            PRODUTOS_TOTAL_BATIDO_CLT_PENDENTE,
+        )
+        assert (
+            'color: var(--mg-danger-text);">Período encerrado — '
+            "meta não atingida"
+        ) in html
+
 
 def _html_resumo(monkeypatch, kpis, metas_produto) -> str:
     from src.dashboard.ui import resumo_executivo

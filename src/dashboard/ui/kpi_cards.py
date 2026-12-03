@@ -262,15 +262,15 @@ def _card_cancelados(kpis_cancel: Dict) -> None:
 
     if indice < 15:
         card_mod = "mg-prod-card--success"
-        cor_churn = "#28a745"
+        cor_churn = "var(--mg-success-text)"
         nivel = "Baixo"
     elif indice < 25:
         card_mod = "mg-prod-card--warning"
-        cor_churn = "#d97706"
+        cor_churn = "var(--mg-warning-text)"
         nivel = "Moderado"
     else:
         card_mod = "mg-prod-card--danger"
-        cor_churn = "#dc3545"
+        cor_churn = "var(--mg-danger-text)"
         nivel = "Alto"
 
     qtd_fmt = f"{qtd:,}".replace(",", ".")

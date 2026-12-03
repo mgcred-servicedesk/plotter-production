@@ -1,30 +1,34 @@
 # Configuracao do Streamlit para deploy no Streamlit Cloud
-# base = "light" fixado para impedir que o Streamlit detecte o tema
-# do sistema operacional e aplique dark mode nativo — o controle
-# visual de light/dark e feito inteiramente pelo CSS customizado (--mg-*).
+# Tema nativo duplo: com [theme.light] e [theme.dark], o Streamlit pinta
+# widgets, tabelas (canvas) e alertas no tema certo. Ordem de escolha:
+#   1. botao de tema clicado no dashboard (salvo naquele navegador);
+#   2. aparencia configurada no navegador (clara/escura);
+#   3. tema do sistema operacional.
 #
-# Paleta OKLCH aproximada em hex — Streamlit native nao suporta oklch().
-# Cores da marca aplicadas aos widgets nativos no modo light; o modo
-# dark segue controlado pelo CSS customizado (--mg-*).
+# As cores espelham _NATIVE_THEME (src/dashboard/ui/theme.py), que o
+# Python usa nos graficos e nos iframes do sac. Mudou aqui, mude la:
+# tests/test_ui_theme.py exige as duas iguais. Hex aproximado de OKLCH
+# (o Streamlit nativo nao aceita oklch()).
 #
-# ATENCAO: NAO definir uma secao [theme.dark] aqui. Desde o Streamlit
-# 1.46+, a presenca de [theme.dark] ativa o tema dual nativo: o
-# frontend passa a seguir prefers-color-scheme do SO e widgets nativos
-# (botoes, pills, componentes custom) escurecem sozinhos enquanto o
-# CSS customizado continua no light — visual quebrado (bug 2026-07-07).
-# A paleta dark para futura migracao ao tema nativo dual esta
-# preservada em src/dashboard/ui/theme.py (_NATIVE_THEME["dark"]).
+# NAO definir `base` em [theme]: fixa um tema so e quebra o modo escuro.
 
 [theme]
-base = "light"
-primaryColor = "#3366E6"
-backgroundColor = "#FAFAF9"
-secondaryBackgroundColor = "#FFFFFF"
-textColor = "#1F2937"
 # Desde o Streamlit 1.67 campos e sidebar ganham borda por padrao.
 # Desligado para manter o visual anterior.
 showWidgetBorder = false
 showSidebarBorder = false
+
+[theme.light]
+primaryColor = "#3366E6"
+backgroundColor = "#FAFAF9"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#1F2937"
+
+[theme.dark]
+primaryColor = "#5C8FF7"
+backgroundColor = "#0A0A0B"
+secondaryBackgroundColor = "#141416"
+textColor = "#F5F4F2"
 
 [server]
 headless = true

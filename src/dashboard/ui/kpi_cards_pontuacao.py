@@ -28,8 +28,8 @@ from src.dashboard.formatters import (
 from src.dashboard.ui.colors import (
     get_churn_status,
     get_ritmo_status,
-    get_status_color,
     get_status_full,
+    get_status_text_color,
 )
 
 
@@ -134,7 +134,7 @@ def render_kpis_principais_pts(kpis: Dict) -> None:
         card_gap = f"""
             <div class="mg-kpi-hero" style="flex: 1;">
                 <div class="mg-kpi-label">🎯 Falta para Prata</div>
-                <div class="mg-kpi-valor" style="color: #10A37F;">✓ Prata Atingida</div>
+                <div class="mg-kpi-valor" style="color: var(--mg-success-text);">✓ Prata Atingida</div>
                 <div class="mg-kpi-sub" style="font-size: 14px;">
                     +{_fmt_pts_total(abs(gap_pontos))} acima
                 </div>
@@ -288,7 +288,7 @@ def render_cards_mix_pts(mix_pontos: List[Dict]) -> None:
         meta_fatia = float(prod.get("meta_prata_fatia", 0) or 0)
         perc = float(prod.get("perc_atingido", 0) or 0)
 
-        cor = get_status_color(perc) if meta_fatia > 0 else "var(--mg-text-muted)"
+        cor = get_status_text_color(perc) if meta_fatia > 0 else "var(--mg-text-muted)"
         perc_txt = (
             f"<span style='color:{cor}; font-weight:600;'>"
             f"{formatar_percentual(perc)}</span>"
@@ -397,12 +397,12 @@ def render_bloco_media_projecao_pts(kpis: Dict) -> None:
     if sem_meta_prata:
         cor_media = "var(--mg-text-muted)"
     cor_proj_prata = (
-        get_status_color(perc_proj_prata)
+        get_status_text_color(perc_proj_prata)
         if not sem_meta_prata
         else "var(--mg-text)"
     )
     cor_proj_ouro = (
-        get_status_color(perc_proj_ouro)
+        get_status_text_color(perc_proj_ouro)
         if not sem_meta_ouro
         else "var(--mg-text)"
     )
@@ -421,6 +421,8 @@ def render_bloco_media_projecao_pts(kpis: Dict) -> None:
     elif total_pontos >= meta_prata:
         msg_desvio = "Prata atingida"
     elif du_rest <= 0:
+        # Sem dia útil restante o desvio é 0 e saía como "na média" (verde).
+        cor_media = "var(--mg-danger-text)"
         msg_desvio = "Período encerrado — Prata não atingida"
     else:
         msg_desvio = (

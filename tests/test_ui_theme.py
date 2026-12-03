@@ -1,25 +1,26 @@
 """
-Script de tema (``ui/theme.py::aplicar_tema``), corrigido em 12/2026.
+Tema do dashboard (``ui/theme.py``): fonte única no tema nativo.
 
-O que estava errado (medido no navegador, progress 2026-12-02):
+O Streamlit pinta widgets e tabelas com ``[theme.light]``/``[theme.dark]``
+do ``config.toml`` e guarda a escolha no navegador. O Python só registra o
+pedido do toggle; o script de ``aplicar_tema`` aciona o menu nativo e
+mantém ``html[data-theme]`` igual ao que está na tela.
 
-- ``html[data-theme]`` era marcado por um ``<script>`` em ``st.markdown``,
-  que nunca executa: o atributo ficava ``null``.
-- No modo "system", a recarga para o tema do SO partia do iframe e o
-  sandbox do ``st.iframe`` a bloqueava; o ``return`` logo depois pulava a
-  tematização dos iframes do ``sac``.
-
-O comportamento no navegador (recarga única antes do login, nenhuma
-depois, iframes tematizados, troca de tema no meio da sessão) foi
-validado com Playwright; aqui ficam as partes que o Python decide.
+O comportamento no navegador (troca pelo toggle e pelo sistema
+operacional, F5, menu do admin, trava contra laço) foi validado com
+Playwright em 12/2026; aqui ficam as partes que o Python decide.
 """
 import ast
+import json
+import re
+import tomllib
 from pathlib import Path
 
 import pytest
 from streamlit.testing.v1 import AppTest
 
 from src.dashboard import loaders
+from src.dashboard.ui.theme import _NATIVE_THEME
 
 _RAIZ = Path(__file__).resolve().parent.parent
 _APP = str(_RAIZ / "app.py")
@@ -59,38 +60,84 @@ def _script_do_tema(at: AppTest) -> str:
     raise AssertionError("iframe do script de tema nao encontrado")
 
 
-@pytest.mark.unit
-class TestRecargaSoAntesDoLogin:
-    """Recarregar a página cria sessão nova do Streamlit: o login se
-    perde. O ``app.py`` só libera a recarga do tema do SO sem login."""
+def _cfg_do_script(at: AppTest) -> dict:
+    """Configuração que o Python passou ao script do tema neste run."""
+    return json.loads(
+        re.search(r"const cfg = (\{.*\});", _script_do_tema(at)).group(1)
+    )
 
-    @pytest.fixture(autouse=True)
-    def _sem_banco(self, monkeypatch):
+
+@pytest.mark.unit
+class TestTemaNativoNoConfig:
+    def test_cores_iguais_a_native_theme(self):
+        """As cores dos gráficos e do ``sac`` saem de ``_NATIVE_THEME``;
+        as dos widgets, do ``config.toml``. Divergir não falha nem avisa."""
+        tema = tomllib.loads(
+            (_RAIZ / ".streamlit" / "config.toml").read_text(encoding="utf-8")
+        )["theme"]
+        assert {t: tema[t] for t in ("light", "dark")} == _NATIVE_THEME
+        # `base` fixa um tema só e desliga o duplo.
+        assert "base" not in tema
+
+
+@pytest.mark.unit
+class TestPedidoDeTema:
+    """O navegador só informa o tema novo na interação seguinte: o pedido
+    do toggle cobre o run do clique, e mais nenhum."""
+
+    @pytest.fixture
+    def at(self, monkeypatch):
         def _falha(*a, **k):
             raise RuntimeError("sem banco no teste")
 
         monkeypatch.setattr(loaders, "carregar_periodo_dashboard", _falha)
-
-    def test_sem_login_libera(self):
-        at = AppTest.from_file(_APP, default_timeout=60)
-        at.run()
-        script = _script_do_tema(at)
-        assert "'system' === 'system' && true" in script
-
-    def test_logado_nao_libera(self):
         at = AppTest.from_file(_APP, default_timeout=60)
         at.session_state["usuario_logado"] = {
             "nome": "Teste", "perfil": "admin", "escopo": [],
         }
         at.session_state["periodo_padrao_carregado"] = True
-        at.run()
-        script = _script_do_tema(at)
-        assert "'system' === 'system' && false" in script
+        at.context["theme"] = "light"
+        return at.run()
 
-    def test_modo_explicito_nao_recarrega(self):
-        at = AppTest.from_file(_APP, default_timeout=60)
-        at.session_state["theme_mode"] = "dark"
+    def test_sem_pedido_segue_o_navegador(self, at):
+        assert _cfg_do_script(at)["tema"] == "light"
+        at.context["theme"] = "dark"
         at.run()
-        script = _script_do_tema(at)
-        assert "'dark' === 'system'" in script
-        assert "const tema = 'dark';" in script
+        cfg = _cfg_do_script(at)
+        assert (cfg["tema"], cfg["pedido"]) == ("dark", "")
+
+    def test_navegador_sem_tema_cai_no_claro(self, at):
+        at.context.clear()
+        at.run()
+        assert _cfg_do_script(at)["tema"] == "light"
+
+    def test_pedido_vale_um_run(self, at):
+        at.button(key="theme_mode_dark").click().run()
+        cfg = _cfg_do_script(at)
+        assert (cfg["tema"], cfg["pedido"]) == ("dark", "Dark")
+        # Consumido: o run seguinte volta a ler o navegador.
+        at.run()
+        cfg = _cfg_do_script(at)
+        assert (cfg["tema"], cfg["pedido"]) == ("light", "")
+
+    def test_sistema_nao_inventa_tema(self, at):
+        """O Python não sabe o tema do SO: desenha com o atual, e o
+        script pede outro run se o navegador virar."""
+        at.button(key="theme_mode_system").click().run()
+        cfg = _cfg_do_script(at)
+        assert (cfg["tema"], cfg["pedido"]) == ("light", "System")
+
+    def test_repetir_o_pedido_muda_o_srcdoc(self, at):
+        """Com ``srcdoc`` idêntico o iframe não recarrega, e o segundo
+        clique não faria nada."""
+        at.button(key="theme_mode_dark").click().run()
+        primeiro = _script_do_tema(at)
+        at.button(key="theme_mode_dark").click().run()
+        assert _script_do_tema(at) != primeiro
+
+    def test_css_nao_define_color_scheme(self, at):
+        """O script lê o tema nativo do ``color-scheme`` do ``.stApp``:
+        defini-lo no nosso CSS esconderia a troca."""
+        css = "".join(m.value for m in at.markdown)
+        assert "--mg-bg" in css
+        assert not re.search(r"color-scheme\s*:", css)

@@ -5,10 +5,11 @@ graficos Plotly.
 Exporta:
   - ``CHART_COLORS`` — paleta de cores fixa para plots.
   - ``get_theme()`` — retorna o tema ativo ('light'/'dark').
+  - ``set_theme_mode()`` — pede a troca do tema nativo.
   - ``chart_theme()`` — retorna paleta do tema ativo para
     uso em graficos Plotly.
-  - ``aplicar_tema()`` — sincroniza tema nativo Streamlit
-    + CSS custom properties + deteccao de preferencia.
+  - ``aplicar_tema()`` — CSS custom properties + script que
+    acompanha o tema nativo do Streamlit.
   - ``carregar_estilos_customizados()`` — injeta o CSS
     design system de ``assets/dashboard_style.css``.
   - ``ocultar_widgets_nativos()`` — esconde menu/deploy/status
@@ -18,6 +19,7 @@ Exporta:
 """
 
 import html
+import json
 
 import streamlit as st
 
@@ -54,17 +56,16 @@ _CHART_THEME = {
     },
 }
 
-# Cores do tema nativo Streamlit (sincronizado com o toggle)
+# Referencia das cores de ``[theme.light]``/``[theme.dark]`` em
+# ``.streamlit/config.toml`` (um teste exige as duas iguais).
 _NATIVE_THEME = {
     "light": {
-        "base": "light",
         "primaryColor": "#3366E6",
         "backgroundColor": "#FAFAF9",
         "secondaryBackgroundColor": "#FFFFFF",
         "textColor": "#1F2937",
     },
     "dark": {
-        "base": "dark",
         "primaryColor": "#5C8FF7",
         "backgroundColor": "#0A0A0B",
         "secondaryBackgroundColor": "#141416",
@@ -79,6 +80,9 @@ _NATIVE_THEME = {
 # - border: separadores sutis
 # - border-strong: bordas de inputs, cards com peso
 # - text / text-muted / text-subtle: hierarquia tipografica
+# - {success,warning,danger,primary}-text: cor de TEXTO de status
+#   (>= 4,5:1). Sem o sufixo, a cor e de borda, barra e icone.
+# - on-primary: texto sobre fundo --mg-primary
 # - shadow-{xs,sm,md,lg}: elevation system em camadas
 _CSS_VARS = {
     "light": """
@@ -94,9 +98,9 @@ _CSS_VARS = {
         --mg-secondary-bg: #FFFFFF;
 
         --mg-text: #1F2937;
-        --mg-text-muted: #6B7280;
-        --mg-text-subtle: #9CA3AF;
-        --mg-text-secondary: #6B7280;
+        --mg-text-muted: #565E6C;
+        --mg-text-subtle: #565E6C;
+        --mg-text-secondary: #565E6C;
 
         --mg-border: #EBEAE8;
         --mg-border-strong: #D9D8D4;
@@ -111,6 +115,12 @@ _CSS_VARS = {
         --mg-warning-soft: rgba(217,119,6,0.10);
         --mg-danger: #DC2626;
         --mg-danger-soft: rgba(220,38,38,0.10);
+
+        --mg-primary-text: #2952C7;
+        --mg-on-primary: #FFFFFF;
+        --mg-success-text: #065F46;
+        --mg-warning-text: #92400E;
+        --mg-danger-text: #991B1B;
 
         --mg-shadow-xs: 0 1px 2px rgba(17,24,39,0.04);
         --mg-shadow-sm: 0 2px 4px rgba(17,24,39,0.05),
@@ -142,7 +152,7 @@ _CSS_VARS = {
 
         --mg-text: #F5F4F2;
         --mg-text-muted: #9A9A9F;
-        --mg-text-subtle: #6B6B70;
+        --mg-text-subtle: #8A8A90;
         --mg-text-secondary: #9A9A9F;
 
         --mg-border: #1F1F22;
@@ -158,6 +168,12 @@ _CSS_VARS = {
         --mg-warning-soft: rgba(251,191,36,0.14);
         --mg-danger: #F87171;
         --mg-danger-soft: rgba(248,113,113,0.14);
+
+        --mg-primary-text: #7AA5F9;
+        --mg-on-primary: #0A0A0B;
+        --mg-success-text: #34D399;
+        --mg-warning-text: #FBBF24;
+        --mg-danger-text: #F87171;
 
         --mg-shadow-xs: 0 1px 2px rgba(0,0,0,0.30);
         --mg-shadow-sm: 0 2px 4px rgba(0,0,0,0.35),
@@ -207,52 +223,30 @@ CHART_COLORS = {
 }
 
 
-def get_theme_mode() -> str:
-    """Retorna o modo escolhido pelo usuario.
-
-    Valores: ``'light'``, ``'dark'``, ``'system'``.
-    Default: ``'system'`` (segue preferencia do SO).
-    """
-    return st.session_state.get("theme_mode", "system")
-
-
 def set_theme_mode(mode: str) -> None:
-    """Define o modo do tema e invalida o tema resolvido.
+    """Pede a troca do tema nativo (``'light'``/``'dark'``/``'system'``).
 
-    Se ``mode`` for ``'light'`` ou ``'dark'``, o tema
-    ativo fica fixo. Se for ``'system'``, remove o cache
-    para que ``get_theme()`` re-resolva via JS de deteccao.
+    Quem guarda a escolha e o Streamlit, no navegador. Aqui fica so o
+    pedido, que o proximo ``aplicar_tema()`` consome. O contador muda o
+    ``srcdoc``: com ele identico o iframe nao recarrega, e repetir o
+    mesmo pedido nao faria nada.
     """
-    if mode not in ("light", "dark", "system"):
+    if mode not in _ITEM_MENU_TEMA:
         return
-    st.session_state["theme_mode"] = mode
-    if mode in ("light", "dark"):
-        st.session_state["theme"] = mode
-    else:
-        st.session_state.pop("theme", None)
+    st.session_state["_tema_pedido"] = mode
+    st.session_state["_tema_pedido_n"] = (
+        st.session_state.get("_tema_pedido_n", 0) + 1
+    )
+
+
+def _tema_nativo() -> str:
+    """Tema que o navegador informou ('light' se nao informou: AppTest)."""
+    return st.context.theme.type or "light"
 
 
 def get_theme() -> str:
-    """Retorna tema ativo ('light' ou 'dark') derivado do mode.
-
-    - Se mode = ``'light'``/``'dark'``: retorna explicitamente.
-    - Se mode = ``'system'``: lê do JS (query param ``_theme``)
-      ou fallback ``'light'`` no primeiro render.
-    """
-    mode = get_theme_mode()
-    if mode in ("light", "dark"):
-        return mode
-
-    # mode == "system" — detectar via JS / query param
-    if "theme" not in st.session_state:
-        detected = st.query_params.get("_theme")
-        if detected in ("light", "dark"):
-            st.session_state["theme"] = detected
-            del st.query_params["_theme"]
-        else:
-            # Fallback: sera corrigido pelo JS no 1o render
-            st.session_state["theme"] = "light"
-    return st.session_state["theme"]
+    """Tema deste run ('light'/'dark'), resolvido em ``aplicar_tema()``."""
+    return st.session_state.get("theme") or _tema_nativo()
 
 
 def chart_theme() -> dict:
@@ -260,41 +254,182 @@ def chart_theme() -> dict:
     return _CHART_THEME[get_theme()]
 
 
-def aplicar_tema(*, pode_recarregar: bool = False) -> None:
-    """Sincroniza tema nativo Streamlit + CSS custom properties.
+# Rotulo do item de tema no menu nativo, por modo do toggle.
+_ITEM_MENU_TEMA = {"light": "Light", "dark": "Dark", "system": "System"}
 
-    Tema base (light/dark) vem de ``config.toml`` (``[theme.light]`` /
-    ``[theme.dark]``). Esta funcao injeta as CSS custom properties
-    (``--mg-*``) e o JS que marca ``html[data-theme]``, tematiza os
-    iframes do ``sac`` e aplica o tema do sistema operacional no modo
-    "system".
+# Roda em ``st.iframe`` (same-origin, alcanca window.parent); ``__CFG__``
+# vira o JSON montado em ``aplicar_tema``. Trocar o ``srcdoc`` mata os
+# observers e timers da versao anterior deste script.
+_SCRIPT_TEMA = """<script>
+(function() {
+    const cfg = __CFG__;
+    const p = window.parent;
+    const d = p.document;
+    const html = d.documentElement;
+    const ID_VEU = 'mgcred-menu-oculto';
+    let trocando = false;
 
-    ``pode_recarregar``: no modo "system" o servidor nao sabe o tema do
-    SO e desenha claro; o JS compara com ``prefers-color-scheme`` e, se
-    diferir, recarrega com ``?_theme=`` (lido por ``get_theme``).
-    Recarregar cria uma sessao NOVA do Streamlit — o login se perde —,
-    entao o chamador so libera antes do login (``app.py``). Toda abertura
-    de pagina comeca na tela de login, e e ali que o tema do SO entra.
+    const menuAberto = () => d.querySelector('[data-testid="stMainMenuPopover"]');
+    const botaoMenu = () => d.querySelector('[data-testid="stMainMenuButton"]');
+
+    // Tema nativo que esta na tela (o .stApp recebe color-scheme).
+    function observado() {
+        const app = d.querySelector('[data-testid="stApp"]');
+        const cs = app ? p.getComputedStyle(app).colorScheme : '';
+        return cs === 'dark' || cs === 'light' ? cs : cfg.tema;
+    }
+
+    // ── iframes do sac: CSS do pai nao atravessa o iframe ──
+    // O sac atual desenha com Mantine e segue o tema nativo: as regras
+    // .ant-segmented nao casam com nada hoje (medido em 12/2026).
+    function inject(iframe) {
+        try {
+            const doc = iframe.contentDocument
+                     || iframe.contentWindow.document;
+            if (!doc || !doc.documentElement) return;
+            let s = doc.getElementById('mgcred-theme');
+            if (!s) {
+                s = doc.createElement('style');
+                s.id = 'mgcred-theme';
+                doc.head.appendChild(s);
+            }
+            const c = cfg.cores[observado()];
+            s.textContent = `
+                :root, body { background:transparent!important; color:${c.textColor}!important }
+                .ant-segmented { background:${c.textColor}10!important }
+                .ant-segmented-item-label { color:${c.textColor}!important }
+                .ant-segmented-item-selected .ant-segmented-item-label { color:${c.primaryColor}!important }
+                .ant-segmented-thumb { background:${c.secondaryBackgroundColor}!important }
+            `;
+        } catch(e) {}
+    }
+
+    // Injeta agora E a cada `load`: iframe do mesmo dominio nasce com
+    // contentDocument about:blank (nunca nulo), e o estilo escrito nele
+    // se perdia quando o componente carregava.
+    const ouvidos = new WeakSet();
+    function tematizarIframes() {
+        d.querySelectorAll('iframe').forEach(f => {
+            inject(f);
+            if (!ouvidos.has(f)) {
+                ouvidos.add(f);
+                f.addEventListener('load', () => inject(f));
+            }
+        });
+    }
+
+    // ── html[data-theme] segue o tema nativo, sem rerun ──
+    function sincronizar() {
+        const tema = observado();
+        if (html.getAttribute('data-theme') !== tema) {
+            html.setAttribute('data-theme', tema);
+            tematizarIframes();
+        }
+        if (trocando) return;
+        // O Python desenhou com outro tema (menu nativo, SO): um rerun
+        // refaz graficos e logo. Um por tema — se o Python nao acatar,
+        // a trava impede o laco.
+        if (tema === cfg.tema) {
+            p.__mgcred_tema_rerun = null;
+        } else if (p.__mgcred_tema_rerun !== tema) {
+            const bt = d.querySelector('.st-key-mgcred_tema_rerun button');
+            if (bt) { p.__mgcred_tema_rerun = tema; bt.click(); }
+        }
+    }
+
+    // ── pedido do toggle: aciona o item do menu nativo ──
+    // O veu so existe durante o clique: o popover e um portal, e
+    // esconde-lo sempre tiraria o menu do admin.
+    function trocarTemaNativo(item) {
+        const bt = botaoMenu();
+        if (!bt) return;
+        trocando = true;
+        const foco = d.activeElement;
+        const veu = d.createElement('style');
+        veu.id = ID_VEU;
+        veu.textContent = '[data-testid="stMainMenuPopover"] { visibility:hidden!important }';
+        d.head.appendChild(veu);
+        if (!menuAberto()) bt.click();
+        let n = 0;
+        const t = setInterval(() => {
+            const alvo = d.querySelector(
+                '[data-testid="stMainMenuItem-theme-' + item + '"]');
+            if (!alvo && n++ < 40) return;
+            clearInterval(t);
+            if (alvo) alvo.click();
+            // Escolher o tema nao fecha o menu.
+            if (menuAberto()) bt.click();
+            setTimeout(() => {
+                veu.remove();
+                if (foco) foco.focus({ preventScroll: true });
+                trocando = false;
+                sincronizar();
+            }, 250);
+        }, 25);
+    }
+
+    // Sobra de um pedido interrompido por outro rerun.
+    const resto = d.getElementById(ID_VEU);
+    if (resto) {
+        if (menuAberto() && botaoMenu()) botaoMenu().click();
+        resto.remove();
+    }
+
+    if (p.__mgcred_tema_obs) p.__mgcred_tema_obs.forEach(o => o.disconnect());
+    const obsTema = new p.MutationObserver(sincronizar);
+    obsTema.observe(d.querySelector('[data-testid="stApp"]'),
+        { attributes: true, attributeFilter: ['class', 'style'] });
+    const obsIframes = new p.MutationObserver(muts => {
+        for (const m of muts)
+            for (const n of m.addedNodes)
+                if (n.tagName === 'IFRAME' || (n.querySelectorAll && n.querySelectorAll('iframe').length))
+                    { setTimeout(tematizarIframes, 100); return; }
+    });
+    obsIframes.observe(d.body, { childList: true, subtree: true });
+    p.__mgcred_tema_obs = [obsTema, obsIframes];
+
+    if (cfg.pedido) trocarTemaNativo(cfg.pedido);
+    sincronizar();
+    tematizarIframes();
+    setTimeout(tematizarIframes, 500);
+    setTimeout(tematizarIframes, 1500);
+})();
+</script>"""
+
+
+def aplicar_tema() -> None:
+    """Resolve o tema deste run e injeta CSS (``--mg-*``) e script.
+
+    Fonte unica: o tema nativo do Streamlit (``config.toml``). O pedido
+    do toggle vale por UM run: o navegador so informa o tema novo na
+    interacao seguinte, e ate la ``st.context`` ainda traz o antigo.
+
+    Os tokens saem tres vezes: em ``:root`` com o tema que o Python
+    conhece (primeira pintura) e em ``html[data-theme]`` para os dois,
+    que o script alterna sem rerun.
     """
-    theme = get_theme()
-    vars_css = _CSS_VARS[theme]
+    pedido = st.session_state.pop("_tema_pedido", "")
+    theme = pedido if pedido in _NATIVE_THEME else _tema_nativo()
+    st.session_state["theme"] = theme
 
-    # CSS custom properties — o CSS file usa var(--mg-*)
-    # Esconde o seletor nativo de tema para evitar conflito
+    # CSS custom properties — o CSS file usa var(--mg-*).
+    # SEM color-scheme aqui: quem define e o tema nativo, e o script o le
+    # do .stApp.
     st.markdown(
         f"""<style>
-        :root {{ {vars_css}
+        :root {{ {_CSS_VARS[theme]}
             --primary-color: var(--mg-primary) !important;
             --background-color: var(--mg-bg) !important;
             --secondary-background-color: var(--mg-secondary-bg) !important;
             --text-color: var(--mg-text) !important;
         }}
+        html[data-theme="light"] {{ {_CSS_VARS["light"]} }}
+        html[data-theme="dark"] {{ {_CSS_VARS["dark"]} }}
         html, body, .stApp,
         [data-testid="stAppViewContainer"],
         .main, .main .block-container {{
             background-color: var(--mg-bg) !important;
             color: var(--mg-text) !important;
-            color-scheme: {theme} !important;
         }}
         [data-testid="stHeader"], header {{
             background-color: var(--mg-bg) !important;
@@ -306,121 +441,38 @@ def aplicar_tema(*, pode_recarregar: bool = False) -> None:
         section[data-testid="stSidebar"] > div {{
             background-color: var(--mg-sidebar-bg) !important;
         }}
-        /* Esconder seletor de tema nativo para evitar
-           dessincronizacao com o toggle customizado */
-        [data-testid="stMainMenu"] ul li:has(
-            [data-testid="stMainMenuPopoverThemeItem"]
-        ) {{
+        /* Seletor de tema do menu nativo: o toggle da sidebar o aciona
+           por script. Fora da vista, e nao display:none, porque o 1o
+           item do menu recebe o foco do teclado. */
+        [data-testid="stThemeSwitcher"] {{
+            position: absolute !important;
+            width: 1px !important;
+            height: 1px !important;
+            overflow: hidden !important;
+            clip-path: inset(50%) !important;
+        }}
+        [data-testid="stThemeSwitcher"] + [data-testid="stMainMenuDivider"] {{
+            display: none !important;
+        }}
+        /* O wrapper tambem: com 0px ele ainda ocupa o gap da pagina */
+        [data-testid="stLayoutWrapper"]:has(> .st-key-mgcred_tema_rerun) {{
             display: none !important;
         }}
         </style>""",
         unsafe_allow_html=True,
     )
 
-    # JS no iframe (st.iframe: same-origin, alcanca window.parent):
-    #   1. html[data-theme] — o <script> em st.markdown nunca executava
-    #      (medido no navegador em 2026-12-02: atributo null);
-    #   2. tema dos iframes do sac (CSS do pai nao atravessa o iframe);
-    #   3. tema do SO no modo "system", antes do login.
-    # Corrigido em 12/2026 (progress 2026-12-02): a recarga partia DESTE
-    # iframe, o sandbox do st.iframe (sem allow-top-navigation) bloqueava,
-    # e o `return` logo depois pulava a tematizacao dos iframes; a
-    # deteccao so rodava com localStorage vazio (1a visita da vida); e o
-    # MutationObserver, instalado uma vez, guardava as cores da 1a
-    # execucao.
-    is_dark = "true" if theme == "dark" else "false"
-    modo = get_theme_mode()
-    recarregar = "true" if pode_recarregar else "false"
-    st.iframe(
-        f"""<script>
-        (function() {{
-            const p = window.parent;
-            const tema = '{theme}';
-            const isDark = {is_dark};
-            const tc = isDark ? '#F5F4F2' : '#1F2937';
-            const pc = isDark ? '#5C8FF7' : '#3366E6';
-            const sb = isDark ? '#141416' : '#FFFFFF';
+    # Clicado pelo script quando o tema nativo muda fora do toggle.
+    with st.container(key="mgcred_tema_rerun"):
+        st.button("Atualizar tema", key="btn_tema_rerun")
 
-            p.document.documentElement.setAttribute('data-theme', tema);
-
-            function inject(iframe) {{
-                try {{
-                    const doc = iframe.contentDocument
-                             || iframe.contentWindow.document;
-                    if (!doc || !doc.documentElement) return;
-                    let s = doc.getElementById('mgcred-theme');
-                    if (!s) {{
-                        s = doc.createElement('style');
-                        s.id = 'mgcred-theme';
-                        doc.head.appendChild(s);
-                    }}
-                    s.textContent = `
-                        :root, body {{ background:transparent!important; color:${{tc}}!important }}
-                        .ant-segmented {{ background:${{tc}}10!important }}
-                        .ant-segmented-item-label {{ color:${{tc}}80!important }}
-                        .ant-segmented-item-selected .ant-segmented-item-label {{ color:${{pc}}!important }}
-                        .ant-segmented-thumb {{ background:${{sb}}!important }}
-                    `;
-                }} catch(e) {{}}
-            }}
-
-            // Injeta agora E a cada `load`: iframe do mesmo dominio nasce
-            // com contentDocument about:blank (nunca nulo), e o estilo
-            // escrito nele se perdia quando o componente carregava. O
-            // listener chama a injecao MAIS RECENTE (p.__mgcred_inject),
-            // para nao reaplicar cores de um tema anterior.
-            p.__mgcred_inject = inject;
-            function run() {{
-                p.document.querySelectorAll('iframe').forEach(f => {{
-                    inject(f);
-                    if (!f.__mgcred_load) {{
-                        f.__mgcred_load = true;
-                        f.addEventListener('load', () => p.__mgcred_inject(f));
-                    }}
-                }});
-            }}
-
-            // Observer refeito a cada execucao deste script: tema novo e
-            // um iframe novo, com as cores novas na closure. O antigo
-            // continuaria pintando iframe novo com as cores velhas.
-            if (p.__mgcred_theme_obs) p.__mgcred_theme_obs.disconnect();
-            const obs = new MutationObserver(muts => {{
-                for (const m of muts)
-                    for (const n of m.addedNodes)
-                        if (n.tagName === 'IFRAME' || (n.querySelectorAll && n.querySelectorAll('iframe').length))
-                            {{ setTimeout(run, 100); return; }}
-            }});
-            obs.observe(p.document.body, {{ childList:true, subtree:true }});
-            p.__mgcred_theme_obs = obs;
-            run();
-            setTimeout(run, 500);
-            setTimeout(run, 1500);
-
-            // Modo "system": alinhar ao SO, so antes do login (recarga
-            // = sessao nova). A navegacao parte de um <script> criado no
-            // documento PAI: partindo daqui, o sandbox bloqueia. A chave
-            // em sessionStorage impede laco se o servidor nao acatar.
-            if ('{modo}' === 'system' && {recarregar}) {{
-                const so = (window.matchMedia
-                    && window.matchMedia('(prefers-color-scheme: dark)').matches)
-                    ? 'dark' : 'light';
-                const chave = 'mgcred_theme_recarga';
-                if (so === tema) {{
-                    sessionStorage.removeItem(chave);
-                }} else if (sessionStorage.getItem(chave) !== so) {{
-                    sessionStorage.setItem(chave, so);
-                    const url = new URL(p.location.href);
-                    url.searchParams.set('_theme', so);
-                    const s = p.document.createElement('script');
-                    s.textContent = 'location.replace('
-                        + JSON.stringify(url.toString()) + ')';
-                    p.document.head.appendChild(s);
-                }}
-            }}
-        }})();
-        </script>""",
-        height=1,
-    )
+    cfg = {
+        "tema": theme,
+        "pedido": _ITEM_MENU_TEMA.get(pedido, ""),
+        "n": st.session_state.get("_tema_pedido_n", 0),
+        "cores": _NATIVE_THEME,
+    }
+    st.iframe(_SCRIPT_TEMA.replace("__CFG__", json.dumps(cfg)), height=1)
 
 
 @st.cache_data(show_spinner=False)

@@ -36,7 +36,7 @@ CSS_RESUMO = """
 }
 .mg-resumo-header {
     background: var(--mg-primary);
-    color: white;
+    color: var(--mg-on-primary);
     padding: 12px 20px;
     font-size: 14px;
     font-weight: 600;
@@ -79,9 +79,9 @@ CSS_RESUMO = """
 }
 .mg-info-item { font-size: 15px; color: var(--mg-text-muted); }
 .mg-info-item strong { color: var(--mg-text); }
-.mg-text-success { color: var(--mg-success); font-weight: 600; }
-.mg-text-warning { color: var(--mg-warning); font-weight: 600; }
-.mg-text-danger  { color: var(--mg-danger);  font-weight: 600; }
+.mg-text-success { color: var(--mg-success-text); font-weight: 600; }
+.mg-text-warning { color: var(--mg-warning-text); font-weight: 600; }
+.mg-text-danger  { color: var(--mg-danger-text);  font-weight: 600; }
 .mg-divider { border-top: 1px dashed var(--mg-border-strong); margin: 16px 0; }
 .mg-section-title {
     font-size: 12px;
@@ -101,8 +101,8 @@ CSS_RESUMO = """
     font-size: 13px;
     font-weight: 500;
 }
-.mg-tag-up   { background: var(--mg-success-soft); color: var(--mg-success); }
-.mg-tag-down { background: var(--mg-danger-soft);  color: var(--mg-danger);  }
+.mg-tag-up   { background: var(--mg-success-soft); color: var(--mg-success-text); }
+.mg-tag-down { background: var(--mg-danger-soft);  color: var(--mg-danger-text);  }
 .mg-pills { display: flex; gap: 8px; flex-wrap: wrap; }
 .mg-pill {
     display: inline-flex;
@@ -114,22 +114,22 @@ CSS_RESUMO = """
 }
 .mg-pill-red {
     background: var(--mg-danger-soft);
-    color: var(--mg-danger);
+    color: var(--mg-danger-text);
     border: 1px solid var(--mg-danger);
 }
 .mg-pill-yellow {
     background: var(--mg-warning-soft);
-    color: var(--mg-warning);
+    color: var(--mg-warning-text);
     border: 1px solid var(--mg-warning);
 }
 .mg-pill-blue {
     background: var(--mg-primary-soft);
-    color: var(--mg-primary);
+    color: var(--mg-primary-text);
     border: 1px solid var(--mg-primary);
 }
 .mg-pill-green {
     background: var(--mg-success-soft);
-    color: var(--mg-success);
+    color: var(--mg-success-text);
     border: 1px solid var(--mg-success);
 }
 .mg-status-sub {

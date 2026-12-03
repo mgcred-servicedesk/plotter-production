@@ -21,6 +21,7 @@ from src.dashboard.ui.colors import (
     get_status_bg_color,
     get_status_color,
     get_status_label,
+    get_status_text_color,
 )
 from src.dashboard.ui.prioridades_acao import render_prioridades_aceleradores
 
@@ -74,11 +75,12 @@ def _html_card_produto_pts(
 
     # Cor do card vem do impacto na Prata (gap mais imediato)
     if sem_meta_prata:
-        cor = "var(--mg-text-muted)"
+        cor = cor_txt = "var(--mg-text-muted)"
         bg_cor = "var(--mg-border)"
         label = "Sem meta"
     else:
         cor = get_status_color(fecha_prata)
+        cor_txt = get_status_text_color(fecha_prata)
         bg_cor = get_status_bg_color(fecha_prata)
         label = (
             get_status_label(fecha_prata) if gap_prata > 0 else "Atingida"
@@ -86,7 +88,7 @@ def _html_card_produto_pts(
 
     badge_topo = (
         f'<span class="mg-prioridade-badge" '
-        f'style="background: {bg_cor}; color: {cor};">'
+        f'style="background: {bg_cor}; color: {cor_txt};">'
         f"Peso {formatar_percentual(peso)}</span>"
     )
 
@@ -101,13 +103,17 @@ def _html_card_produto_pts(
             cor_prata = "var(--mg-text-muted)"
         else:
             cor_prata = (
-                get_status_color(fecha_prata) if gap_prata > 0 else "#10A37F"
+                get_status_text_color(fecha_prata)
+                if gap_prata > 0
+                else "var(--mg-success-text)"
             )
         if sem_meta_ouro:
             cor_ouro = "var(--mg-text-muted)"
         else:
             cor_ouro = (
-                get_status_color(fecha_ouro) if gap_ouro > 0 else "#10A37F"
+                get_status_text_color(fecha_ouro)
+                if gap_ouro > 0
+                else "var(--mg-success-text)"
             )
 
         if sem_meta_prata:
@@ -163,9 +169,9 @@ def _html_card_produto_pts(
     return (
         f'<div class="mg-prioridade-card" style="border-left-color: {cor};">'
         f'<div style="display: flex; align-items: center;">'
-        f'<span class="mg-prioridade-numero" style="background: {cor};">{i}</span>'
+        f'<span class="mg-prioridade-numero" style="background: {cor_txt};">{i}</span>'
         f'<span class="mg-prioridade-titulo">{nome} {badge_topo}'
-        f'<span class="mg-prioridade-badge" style="background: {bg_cor}; color: {cor}; '
+        f'<span class="mg-prioridade-badge" style="background: {bg_cor}; color: {cor_txt}; '
         f'margin-left:6px;">{label}</span></span></div>'
         f"{linha_pagos}{linha_analise}"
         f"</div>"
@@ -255,8 +261,8 @@ def render_prioridades_pontuacao(
             justify-content: center;
             width: 28px;
             height: 28px;
-            background: var(--mg-primary);
-            color: white;
+            background: var(--mg-primary-text);
+            color: var(--mg-surface);
             font-size: 14px;
             font-weight: 700;
             border-radius: 50%;
@@ -329,11 +335,11 @@ def render_prioridades_pontuacao(
                             padding: 16px 20px; border-radius: 12px;
                             margin-top: 16px;">
                     <div style="font-size: 14px; font-weight: 600;
-                                color: var(--mg-primary);
+                                color: var(--mg-primary-text);
                                 margin-bottom: 4px;">
                         💡 Ação Recomendada
                     </div>
-                    <div style="color: var(--mg-primary); font-size: 14px;">
+                    <div style="color: var(--mg-primary-text); font-size: 14px;">
                         {acao_txt}
                     </div>
                 </div>

@@ -106,9 +106,9 @@ class TestHtmlDivisor:
         assert cor == "gray" or f".mg-divisor--{cor}" in css
 
     def test_spans_herdam_a_cor_da_variante(self):
-        """A folha tem `p, span, ... { color: var(--mg-text) !important }`.
-        Sem esta regra o rotulo e o icone saem na cor do texto e a
-        variante (--blue etc.) so pinta a linha — medido no navegador."""
+        """Uma regra de cor para `span` (a folha ja teve uma, com
+        `!important`) deixaria o rotulo e o icone na cor do texto, e a
+        variante (--blue etc.) so pintaria a linha."""
         css = (
             Path(__file__).resolve().parent.parent
             / "assets" / "dashboard_style.css"

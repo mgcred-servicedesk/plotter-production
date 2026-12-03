@@ -6,6 +6,9 @@ system: sobrescreve tokens ``--mg-*`` para um off-white quente,
 adiciona camadas decorativas (aurora orbs, noise, wave) e injeta
 glassmorphism nas classes ``.mg-*`` que o dashboard já renderiza.
 
+Injetada SEMPRE: o CSS inteiro só vale em ``html[data-theme="light"]``,
+atributo que o script de ``aplicar_tema()`` mantém igual ao tema nativo.
+
 Estilização opera direto nas classes existentes (``.mg-kpi-hero``,
 ``.mg-resumo-card``, ``.mg-prioridade-card``, etc.) — não cria
 componentes paralelos. Para aplicar gradient flow no header, basta
@@ -45,8 +48,9 @@ _CSS = """
 <style>
 /* ============================================
    1. OFF-WHITE QUENTE — overrides dos tokens
+      (:root + atributo vence o html[data-theme] de theme.py)
    ============================================ */
-:root {
+:root[data-theme="light"] {
     --mg-bg: #F2EFE9;
     --mg-surface: #FCFBF8;
     --mg-surface-elevated: #FFFFFF;
@@ -73,6 +77,11 @@ _CSS = """
     --tca-glass-border: rgba(196, 178, 140, 0.35);
     --tca-glow-warm: rgba(180, 140, 90, 0.16);
 }
+
+/* Tudo daqui até o fecho no fim do arquivo só vale no tema claro.
+   :where() não soma especificidade: as regras seguem empatando com as
+   do design system e vencem pela ordem. */
+:where(html[data-theme="light"]) {
 
 /* ============================================
    2. AURORA AMBIENT — orbes + noise no fundo
@@ -114,9 +123,11 @@ _CSS = """
         no-repeat bottom / cover;
 }
 
-/* Conteúdo flutua acima das camadas decorativas */
-[data-testid="stAppViewContainer"] > * {
-    position: relative;
+/* Conteúdo flutua acima das camadas decorativas. O z-index vai no pai
+   do stMain, que é item flex e por isso dispensa `position`: com
+   position:relative em qualquer um dos dois, o stMain perde a largura
+   total no celular e a sidebar o espreme. */
+[data-testid="stAppViewContainer"] > :has(> [data-testid="stMain"]) {
     z-index: 1;
 }
 
@@ -206,8 +217,10 @@ _CSS = """
     background: var(--tca-glass-bg) !important;
     backdrop-filter: blur(14px) saturate(160%);
     -webkit-backdrop-filter: blur(14px) saturate(160%);
-    border: 1px solid var(--tca-glass-border) !important;
-    border-left: 4px solid var(--mg-primary) !important;
+    /* Esquerda fora: a cor dela é o status, em style inline */
+    border-top: 1px solid var(--tca-glass-border) !important;
+    border-right: 1px solid var(--tca-glass-border) !important;
+    border-bottom: 1px solid var(--tca-glass-border) !important;
     box-shadow: 0 2px 10px rgba(80,60,30,0.04) !important;
     transition: transform 0.2s ease, box-shadow 0.2s ease !important;
 }
@@ -257,6 +270,8 @@ _CSS = """
     background-clip: text;
     animation: tcaGradientFlow 6s linear infinite;
 }
+
+} /* fim do escopo html[data-theme="light"] */
 
 @keyframes tcaGradientFlow {
     0%   { background-position:   0% center; }

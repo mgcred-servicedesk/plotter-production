@@ -177,6 +177,26 @@ class TestRenderBlocoMediaProjecaoPts:
         assert "Prata atingida" in html
         assert "Sem meta definida" not in html
 
+    def test_periodo_encerrado_sem_prata_sai_em_vermelho(self):
+        """Sem dia útil restante o desvio é 0, que saía verde."""
+        kpis = {
+            "total_pontos": 250000.0,
+            "meta_prata": 360000.0,
+            "meta_ouro": 500000.0,
+            "projecao_pontos": 250000.0,
+            "media_du_pontos": 12500.0,
+            "du_total": 20,
+            "du_decorridos": 20,
+            "du_restantes": 0,
+        }
+
+        at = _run_bloco_media_projecao(kpis)
+
+        assert (
+            'color: var(--mg-danger-text);">Período encerrado — '
+            "Prata não atingida"
+        ) in at.markdown[-1].value
+
     def test_sem_meta_prata_e_ouro_mostra_travessao_e_nunca_atingida(self):
         kpis = {
             "total_pontos": 205761.0,
