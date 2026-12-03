@@ -520,9 +520,11 @@ def _rotulo_sem_acento(serie: pd.Series) -> pd.Series:
     """Rotulo do arquivo -> chave sem acento (vazio/NaN -> "").
 
     `fillna` antes: `normalizar_rotulo` faz `astype(str)` e NaN de
-    coluna object viraria o literal "NAN".
+    coluna object viraria o literal "NAN". `astype(object)` antes do
+    `fillna`: coluna toda vazia chega float64 e o pandas vai recusar
+    texto nela (depreciado na 3.1).
     """
-    return normalizar_nome(serie.fillna("").astype(str))
+    return normalizar_nome(serie.astype(object).fillna("").astype(str))
 
 
 def _mask_elegivel_promessa(df: pd.DataFrame) -> pd.Series:

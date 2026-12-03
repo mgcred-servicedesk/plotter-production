@@ -21,6 +21,10 @@ primaryColor = "#3366E6"
 backgroundColor = "#FAFAF9"
 secondaryBackgroundColor = "#FFFFFF"
 textColor = "#1F2937"
+# Desde o Streamlit 1.67 campos e sidebar ganham borda por padrao.
+# Desligado para manter o visual anterior.
+showWidgetBorder = false
+showSidebarBorder = false
 
 [server]
 headless = true

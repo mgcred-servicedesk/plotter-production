@@ -398,7 +398,8 @@ def _criterio_inline_emissao(fonte):
 
 def _criterio_inline_super_conta(fonte):
     return (
-        fonte["SUBTIPO"].fillna("").astype(str).str.strip().str.upper()
+        fonte["SUBTIPO"].astype(object).fillna("").astype(str)
+        .str.strip().str.upper()
         == "SUPER CONTA"
     )
 

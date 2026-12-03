@@ -87,12 +87,12 @@ O dashboard fica disponível, por padrão, em `http://localhost:8501`.
 
 O baseline atual está definido em [`requirements.txt`](requirements.txt):
 
-- Streamlit 1.61.1 e streamlit-antd-components ≥ 0.3.2
-- Pandas 3.0.5 e NumPy 2.5.1
-- Plotly 6.9.0
-- Supabase Python 2.31.0
-- Anthropic ≥ 0.70.0 e OpenAI ≥ 1.109.1 para o Assistente IA
-- bcrypt ≥ 5.0.0 e python-dotenv 1.2.2
+- Streamlit 1.68.0 e streamlit-antd-components ≥ 0.3.2
+- Pandas 3.1.2 e NumPy 2.5.5
+- Plotly 7.2.0
+- Supabase Python 2.34.1
+- Anthropic ≥ 2.16.0 e OpenAI ≥ 1.109.1 para o Assistente IA
+- bcrypt ≥ 5.0.0 e python-dotenv 1.2.4
 
 ## Qualidade
 

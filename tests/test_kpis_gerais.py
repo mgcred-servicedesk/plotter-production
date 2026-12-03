@@ -2123,8 +2123,10 @@ class TestLimparCacheKpis:
         assert all(nome in ss for nome in self._NOMES_CACHE)
         assert len(self._NOMES_CACHE) == 12
 
-        ids_antes = {
-            nome: id(ss[nome])
+        # Guarda o objeto, nao o id(): liberado, o endereco pode ser
+        # reusado pelo valor recalculado e o teste falha sem bug.
+        antes = {
+            nome: ss[nome]
             for nome in self._NOMES_CACHE
             if nome.endswith("_cache")
         }
@@ -2134,8 +2136,8 @@ class TestLimparCacheKpis:
 
         # Mesma chave de escopo de novo, mas sem cache: as 6 recalculam.
         self._chamar_as_6(ss, df_escopo_a, _PERFIL_A, df_metas_produto_periodo)
-        for nome, id_antes in ids_antes.items():
-            assert id(ss[nome]) != id_antes, f"{nome} não foi recalculado"
+        for nome, valor_antes in antes.items():
+            assert ss[nome] is not valor_antes, f"{nome} não foi recalculado"
 
     def test_limpar_cache_kpis_e_idempotente(self):
         """Chamada com o cache já ausente não pode levantar KeyError —
