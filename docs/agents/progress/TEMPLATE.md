@@ -33,3 +33,7 @@ Decisões que o `git log` não captura:
 
 - Conversa/ticket: (opcional, se aplicável)
 - Docs consultados: [docs/agents/<arquivo>.md](../<arquivo>.md)
+
+## Ciclo do registro
+
+Registre resultados e decisões, sem repetir logs ou comandos já versionados. Em consolidações autorizadas, preserve as decisões válidas, confirme a continuidade e remeta ao [índice do histórico](README.md). Não marque aplicação, deploy ou publicação como concluídos apenas por haver código local.

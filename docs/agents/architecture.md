@@ -134,7 +134,7 @@ configuracao/                  ← planilhas auxiliares (HC, lojas, supervisores
    algo, e dado novo chegando sozinho (fim do TTL de `consolidar_dados`,
    30 min no mês corrente) não invalidava nada: a tela seguia no número
    da carga anterior até alguém tocar num filtro. Ver
-   [progress/2026-09-14-etapa1-rls-e-caches.md](progress/2026-09-14-etapa1-rls-e-caches.md).
+   [progress/2026-09-consolidado.md#2026-09-14-etapa1-rls-e-caches](progress/2026-09-consolidado.md#2026-09-14-etapa1-rls-e-caches).
 
    `app.py` as chama assim:
 
@@ -158,7 +158,7 @@ configuracao/                  ← planilhas auxiliares (HC, lojas, supervisores
    A ordem é deliberada: enquanto a chamada era única e indivisível, a view
    de pontuação e o drill-down de card pagavam pipeline, médias, metas por
    produto e KPIs de quantidade sem consumir nenhum deles. Ver
-   [progress/2026-08-05-kpis-periodo-isp-call-site.md](progress/2026-08-05-kpis-periodo-isp-call-site.md).
+   [progress/2026-08-consolidado.md#2026-08-05-kpis-periodo-isp-call-site](progress/2026-08-consolidado.md#2026-08-05-kpis-periodo-isp-call-site).
 
    `limpar_cache_kpis(session_state)` é o ponto único que esquece os seis
    pares de chaves — **função `obter_*_periodo` nova entra lá na mesma

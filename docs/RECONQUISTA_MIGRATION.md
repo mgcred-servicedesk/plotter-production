@@ -8,7 +8,7 @@
 >
 > **Fonte de verdade da v2:**
 > - Regras: [`docs/agents/business-rules.md` → Reconquista (v2)](agents/business-rules.md)
-> - Decisões: [`docs/agents/progress/2026-06-12-reconquista-v2.md`](agents/progress/2026-06-12-reconquista-v2.md)
+> - Decisões: [`docs/agents/progress/2026-04-a-07-consolidado.md#2026-06-12-reconquista-v2`](agents/progress/2026-04-a-07-consolidado.md#2026-06-12-reconquista-v2)
 > - Código: migrations `028/029/030`, `scripts/importar_reconquista.py`,
 >   `src/dashboard/loaders.py` (`carregar_reconquista`).
 > - Remoção do v1: migration `031_reconquista_drop_v1.sql` (destrutiva).

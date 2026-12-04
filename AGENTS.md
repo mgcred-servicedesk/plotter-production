@@ -154,7 +154,7 @@ Sempre use os binários do `.venv`.
 - **Fechou uma tarefa com decisão não óbvia?** Copie
   [`docs/agents/progress/TEMPLATE.md`](docs/agents/progress/TEMPLATE.md)
   e crie `docs/agents/progress/AAAA-MM-DD-<slug>.md`.
-  Append-only — nunca edite entradas anteriores.
+  Append-only para registros recentes. Consolidação de períodos encerrados é permitida com autorização, backup verificável e links atualizados; veja [o índice de progresso](docs/agents/progress/README.md).
 - **Encontrou divergência entre doc e código?** Corrija o doc (ou abra
   follow-up no `progress/`). O código é a verdade; o doc deve acompanhar.
 

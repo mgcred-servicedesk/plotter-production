@@ -1,0 +1,34 @@
+--- a/src/dashboard/loaders.py
++++ b/src/dashboard/loaders.py
+@@ -2077,12 +2077,25 @@
+         )
+     )
+ 
+-    df_sup = carregar_supervisores(mes, ano)
+-    if not df_sup.empty and "SUPERVISOR" in df_sup.columns:
+-        # `_key` e o `nome_normalizado` do ledger (fn_normalizar_nome,
+-        # 144): o lado Python precisa da mesma regra, com acento dobrado.
+-        sups = set(normalizar_nome(df_sup["SUPERVISOR"].dropna()))
+-        agrupado = agrupado[~agrupado["_key"].isin(sups)]
++    # 156: usa o ultimo dia de vinculo quando a pessoa saiu no mes.
++    # A lista de supervisores ATUAIS da loja continua separada para
++    # atribuicao de equipe; este RPC serve somente para excluir consultores.
++    sups = set()
++    offset = 0
++    while True:
++        pagina = (
++            _sb()
++            .rpc("fn_supervisores_indicadores", {"p_mes": mes, "p_ano": ano})
++            .order("nome_normalizado")
++            .order("loja_id")
++            .range(offset, offset + 999)
++            .execute()
++        ).data or []
++        sups.update(item["nome_normalizado"] for item in pagina)
++        if len(pagina) < 1000:
++            break
++        offset += 1000
++    agrupado = agrupado[~agrupado["_key"].isin(sups)]
+ 
+     agrupado = excluir_lojas_backoffice(agrupado)
+     df_lojas = carregar_lojas_ativas()

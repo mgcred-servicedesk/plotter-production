@@ -110,7 +110,7 @@ delta_ms = (metricas(cdp)["TaskDuration"] - m0["TaskDuration"]) * 1000
 
 - Aplicado em: `ui/prioridades_acao.py::calcular_prioridades_loja`,
   `kpis/gerais.py::excluir_supervisores` (progress 2026-12-02)
-- Diagnóstico de origem: [progress/2026-11-27c](../progress/2026-11-27c-diagnostico-renderizacao.md)
+- Diagnóstico de origem: [progress/2026-11-27c](../progress/2026-11-consolidado.md#2026-11-27c-diagnostico-renderizacao)
 - Doc complementar: [validar-refactor-de-ui-com-apptest.md](validar-refactor-de-ui-com-apptest.md)
 
 > **Dependência:** `playwright` está no `.venv`, mas não no

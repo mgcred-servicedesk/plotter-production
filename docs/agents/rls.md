@@ -48,7 +48,7 @@ alias, o comparativo ficava assimétrico: "Mês Atual" já usava `df_full`
 (todas as regiões) mas "Mês Anterior" usava o pós-RLS — para
 `gerente_comercial`, toda região que não fosse a sua aparecia com "Mês
 Anterior" zerado, distorcendo o `% Evolução`. Contexto completo:
-[progress/2026-08-10-fix-evolucao-du-regiao-mes-comparativo.md](progress/2026-08-10-fix-evolucao-du-regiao-mes-comparativo.md).
+[progress/2026-08-consolidado.md#2026-08-10-fix-evolucao-du-regiao-mes-comparativo](progress/2026-08-consolidado.md#2026-08-10-fix-evolucao-du-regiao-mes-comparativo).
 
 ## Hierarquia de perfis (do mais alto ao mais baixo)
 
@@ -96,7 +96,7 @@ divergiram: `aplicar_rls` negava sem escopo enquanto
 `loaders._filtro_rls_reconquista` devolvia a base inteira (perfil
 ausente, escopo vazio, role desconhecido **e** coluna ausente no
 frame). Cobertura em `tests/test_rls_reconquista.py`. Contexto:
-[progress/2026-09-14-etapa1-rls-e-caches.md](progress/2026-09-14-etapa1-rls-e-caches.md).
+[progress/2026-09-consolidado.md#2026-09-14-etapa1-rls-e-caches](progress/2026-09-consolidado.md#2026-09-14-etapa1-rls-e-caches).
 
 ## "Visualizar Como"
 
@@ -160,7 +160,7 @@ Na aplicação:
 > Produção de **loja** é por `contratos.loja_id` (por contrato), independente.
 > Supervisores que vendem contam **só para a loja** (`excluir_supervisores` os
 > remove dos rankings de consultor). Contexto:
-> [progress/2026-06-18-consultor-id-vs-nome-riscos.md](progress/2026-06-18-consultor-id-vs-nome-riscos.md).
+> [progress/2026-04-a-07-consolidado.md#2026-06-18-consultor-id-vs-nome-riscos](progress/2026-04-a-07-consolidado.md#2026-06-18-consultor-id-vs-nome-riscos).
 
 ### Matriz de permissões de UI
 

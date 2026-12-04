@@ -61,4 +61,4 @@ Nenhum.
 
 - [Tema do Streamlit](https://docs.streamlit.io/develop/concepts/configuration/theming)
 - [patterns/medir-css-com-repro-isolado.md](../patterns/medir-css-com-repro-isolado.md)
-- [2026-07-07](2026-07-07-fix-theme-dark-nativo-vs-css-custom.md) — tentativa anterior de `[theme.dark]`
+- [2026-07-07](2026-04-a-07-consolidado.md#2026-07-07-fix-theme-dark-nativo-vs-css-custom) — tentativa anterior de `[theme.dark]`

@@ -323,7 +323,7 @@ O recorte é **um só**: a mesma máscara de banco usada no total entra por
 > a flag parecia não fazer nada. Não era RLS nem dado (`BANCO` nunca nula,
 > nenhuma região órfã, o toggle corta ~10-20% da produção e nunca zera) —
 > era o alcance da flag. Ver
-> [progress/2026-08-06](progress/2026-08-06-plano-clt-consignado-emissao-seguros.md)
+> [progress/2026-08-06](progress/2026-08-consolidado.md#2026-08-06-plano-clt-consignado-emissao-seguros)
 > (ST-05/ST-06).
 
 Hoje `HELP` **nunca** ocorre como `BANCO` em CLT nem em Consignado
@@ -509,7 +509,7 @@ ao frame de digitados (`df_a`), que hoje não recebe a máscara;
 `ITAU-360` — valor real de `BANCO` — não está em
 `_PORTAB_BANCO_TO_CONSIG`, divergência preexistente que não afeta estes
 contadores. Ver
-[progress/2026-08-06](progress/2026-08-06-plano-clt-consignado-emissao-seguros.md).
+[progress/2026-08-06](progress/2026-08-consolidado.md#2026-08-06-plano-clt-consignado-emissao-seguros).
 
 ## PACK — meta conjunta e desmembramento
 
@@ -898,7 +898,7 @@ Aplicar **antes** de rankings, contagens de consultores e médias por consultor.
   (cadastro de HELP BONSUCESSO em caixa mista) por 7 cópias locais da
   regra que paravam no `strip`: contagem de consultores, prioridades de
   ação, filtro do sidebar e card da aba Em Análise. Ver
-  [progress/2026-11-27](progress/2026-11-27-supervisor-nome-cru-fora-do-excluir.md).
+  [progress/2026-11-27](progress/2026-11-consolidado.md#2026-11-27-supervisor-nome-cru-fora-do-excluir).
 - **Regra única com o Caderno (2026-10-29).** `normalizar_nome` (Python) e
   `public.fn_normalizar_nome` (SQL, migration 144) fazem a mesma coisa: caixa,
   pontas, acento dobrado e espaço interno colapsado. Até a 144 cada lado fazia
@@ -906,7 +906,7 @@ Aplicar **antes** de rankings, contagens de consultores e médias por consultor.
   As colunas `nome_normalizado` dos ledgers e todas as funções que comparam
   nome usam a função. Mudar uma das duas sem a outra volta a separar dashboard
   e Caderno sobre quem é supervisor. Ver
-  [progress/2026-10-29](progress/2026-10-29-nome-unico-e-cnc13-no-caderno.md).
+  [progress/2026-10-29](progress/2026-10-consolidado.md#2026-10-29-nome-unico-e-cnc13-no-caderno).
 - **Média por loja não é análise consultor-level:** nela a venda do
   supervisor conta como produção da loja (decisão de 2026-10-07,
   `calcular_medias_du_por_nivel`). Só a média por consultor exclui.

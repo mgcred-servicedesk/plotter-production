@@ -8,7 +8,7 @@
 ## Objetivo
 
 Aplicar o que o usuário aprovou do
-[diagnóstico de 27/11](2026-11-27c-diagnostico-renderizacao.md):
+[diagnóstico de 27/11](2026-11-consolidado.md#2026-11-27c-diagnostico-renderizacao):
 
 1. prioridades por loja sem o laço caro;
 2. `excluir_supervisores` normalizando só nomes distintos;
@@ -125,8 +125,8 @@ Aplicar o que o usuário aprovou do
 
 ## Referências
 
-- [progress/2026-11-27c](2026-11-27c-diagnostico-renderizacao.md),
-  [progress/2026-11-26b](2026-11-26b-performance-cancelados-materialized.md)
+- [progress/2026-11-27c](2026-11-consolidado.md#2026-11-27c-diagnostico-renderizacao),
+  [progress/2026-11-26b](2026-11-consolidado.md#2026-11-26b-performance-cancelados-materialized)
 - Docs: [data-layer.md](../data-layer.md), [ui-components.md](../ui-components.md)
 
 ## Atualização — `sac.divider` trocado pelo separador nativo (2026-12-02)

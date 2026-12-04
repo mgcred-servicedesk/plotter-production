@@ -36,7 +36,7 @@ da respectiva ferramenta.
 | Pasta | Propósito | Quando escrever |
 |---|---|---|
 | [patterns/](patterns/) | Documentar "como fazer X" descoberto/decidido | Ao identificar um padrão repetível não óbvio pelo código |
-| [progress/](progress/) | Log append-only de sessões/decisões | Ao fim de tarefa com decisão não capturada pelo commit |
+| [progress/](progress/README.md) | Histórico consolidado por período e registros recentes | Ao fim de tarefa com decisão não capturada pelo commit |
 
 Ambas as pastas têm `TEMPLATE.md`. Copie, renomeie e preencha.
 
@@ -45,7 +45,7 @@ Ambas as pastas têm `TEMPLATE.md`. Copie, renomeie e preencha.
 1. **Single source of truth.** Cada regra mora em **um** arquivo. Demais linkam.
 2. **Tool-neutral.** Sem prefixo de ferramenta no conteúdo. Qualquer agente consome.
 3. **Patterns curtos.** ~1 tela. Se crescer, quebrar em sub-patterns.
-4. **Progress é append-only.** Nunca editar entradas anteriores — só adicionar.
+4. **Preservar o histórico.** Registros recentes são append-only; períodos encerrados podem ser consolidados com autorização, backup verificado e atualização de links. Consulte [progress/README.md](progress/README.md).
 5. **Código não mora aqui.** Estes docs descrevem decisões/padrões; implementação vive em `src/` e `app.py`.
 
 ## Regras de negócio críticas (resumo de 1 linha)

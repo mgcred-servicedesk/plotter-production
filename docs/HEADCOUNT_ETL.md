@@ -7,7 +7,7 @@
 > dependente de aplicação e deploy.
 > Pendente: o RH acrescentar as cinco colunas novas ao arquivo.
 > **Origem:** decisões do usuário em 2026-08-20 (ver
-> [progress/2026-08-20](agents/progress/2026-08-20-consultor-vigencia-granularidade-dia.md))
+> [progress/2026-08-20](agents/progress/2026-08-consolidado.md#2026-08-20-consultor-vigencia-granularidade-dia))
 
 ## 1. O que muda e por quê
 

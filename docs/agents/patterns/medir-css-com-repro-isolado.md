@@ -105,7 +105,7 @@ quebrou. Sem medir, isso passaria por "a CSS não pegou".
   `at.session_state["usuario_logado"]` sem senha.
 - `TestCssDosCards` em `tests/test_kpis_campanha.py` — o teste que trava
   o escopo depois que o repro é descartado.
-- [progress/2026-09-16b](../progress/2026-09-16b-campanhas-terceira-secao.md)
+- [progress/2026-09-16b](../progress/2026-09-consolidado.md#2026-09-16b-campanhas-terceira-secao)
 
 > **Dependência:** `playwright` está no `.venv` mas **não** em
 > `requirements.txt`, e o binário do Chromium (~117 MB) é baixado à
