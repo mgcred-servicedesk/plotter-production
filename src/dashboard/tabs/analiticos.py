@@ -49,6 +49,7 @@ from src.dashboard.kpis.reconquista import (
     PROMESSA_ERRO,
     PROMESSA_FORA,
     PROMESSA_NAO_IMPORTADA,
+    PROMESSA_REIMPORTAR,
     _anotar_contadores_promessa,
 )
 from src.dashboard.kpis.prestamista import (
@@ -67,7 +68,11 @@ from src.dashboard.loaders import (
     carregar_carteira_elegivel,
     carregar_fim_relacionamento_liga,
 )
-from src.dashboard.ui.kpi_cards_reforma import render_quebras_prestamista
+from src.dashboard.ui.kpi_cards_reforma import (
+    render_quebras_prestamista,
+    rotulo_promessa_macica,
+    texto_promessa_reimportar,
+)
 from src.dashboard.components.divisor import divisor
 
 logger = logging.getLogger(__name__)
@@ -1387,10 +1392,14 @@ def _tabela_quebra_promessa(
 
 
 def _render_reconquista_promessa(reconquista: dict) -> None:
-    """Sub-aba "Promessa Diaria" — arquivo do banco do mes selecionado.
+    """Sub-aba "Promessa Diaria" — arquivo do banco do periodo selecionado.
 
     Fonte: `carregar_reconquista` (view `v_reconquista_promessa`, ja
-    pos-RLS). Periodo = mes de `dt_promessa`, sem defasagem. As
+    pos-RLS). Periodo, sem defasagem: 09-10/2026 = mes de `dt_promessa`;
+    a partir de 11/2026 = maciça vigente (periodo M mede a maciça M+1,
+    `totais["promessa_macica"]`), e o rotulo e o detalhe passam a
+    mostrar a maciça. PROMESSA_REIMPORTAR (periodo por maciça gravado na
+    regra antiga) avisa e nao lista, como NAO_IMPORTADA. As
     metricas e as quebras sao do escopo inteiro do perfil; os filtros
     recortam so o detalhe (que abre em "Elegiveis" — as que contam no
     card). Badge "Efetivada" vem so da liga; indisponivel nunca vira
@@ -1402,6 +1411,11 @@ def _render_reconquista_promessa(reconquista: dict) -> None:
     apur_mes = reconquista.get("apuracao_mes")
     apur_ano = reconquista.get("apuracao_ano")
     mes_label = f"{apur_mes:02d}/{apur_ano}" if apur_mes else "—"
+    # >= 11/2026: o periodo conta pela maciça; antes, None (mes).
+    rotulo_macica = rotulo_promessa_macica(totais)
+    periodo_txt = (
+        f"da **{rotulo_macica}**" if rotulo_macica else f"de **{mes_label}**"
+    )
 
     if status == PROMESSA_FORA:
         st.info(
@@ -1412,6 +1426,11 @@ def _render_reconquista_promessa(reconquista: dict) -> None:
     if status == PROMESSA_NAO_IMPORTADA:
         st.warning(f"Promessa Diária de {mes_label} ainda não importada.")
         return
+    if status == PROMESSA_REIMPORTAR:
+        st.warning(texto_promessa_reimportar(
+            mes_label, totais.get("promessa_macica"),
+        ))
+        return
     if status == PROMESSA_ERRO:
         st.error(
             f"Não foi possível carregar a Promessa Diária de {mes_label}."
@@ -1421,7 +1440,7 @@ def _render_reconquista_promessa(reconquista: dict) -> None:
     promessas = reconquista.get("promessas")
     if promessas is None or promessas.empty:
         st.warning(
-            f"Sem promessas da Promessa Diária de {mes_label} no escopo "
+            f"Sem promessas da Promessa Diária {periodo_txt} no escopo "
             "atual."
         )
         return
@@ -1433,7 +1452,12 @@ def _render_reconquista_promessa(reconquista: dict) -> None:
     with c1:
         st.metric(
             "Promessas elegíveis", _fmt_contagem(totais.get("promessas")),
-            help="Linhas elegíveis do arquivo no mês — o número do card.",
+            help=(
+                f"Linhas elegíveis do arquivo na {rotulo_macica} — o "
+                "número do card."
+                if rotulo_macica
+                else "Linhas elegíveis do arquivo no mês — o número do card."
+            ),
         )
     with c2:
         st.metric(
@@ -1538,7 +1562,7 @@ def _render_reconquista_promessa(reconquista: dict) -> None:
     )
     st.caption(
         f"{formatar_numero(len(df_f))} de {formatar_numero(len(df))} "
-        f"linhas da Promessa Diária de **{mes_label}** (após filtros) · "
+        f"linhas da Promessa Diária {periodo_txt} (após filtros) · "
         f"só as elegíveis contam no card{_outros_txt}."
     )
 
@@ -1558,9 +1582,24 @@ def _render_reconquista_promessa(reconquista: dict) -> None:
     else:
         efet_col = pd.Series(pd.NA, index=df_f.index, dtype="boolean")
         ref_col = pd.Series(None, index=df_f.index)
-    detalhe = pd.DataFrame({
+    cols_detalhe = {
         "ADE": df_f["co_adesao"],
         "Data Promessa": df_f["dt_promessa"],
+    }
+    if rotulo_macica:
+        # Periodo por maciça (>= 11/2026): a ultima promessa da ADE e a
+        # janela da maciça do arquivo. `.get`: frame sem as colunas
+        # (loader antigo) vira coluna vazia, sem derrubar a sub-aba.
+        vazio = pd.Series(None, index=df_f.index, dtype=object)
+        ultima = pd.to_datetime(df_f.get("dt_ultima_promessa", vazio))
+        cols_detalhe["Última Promessa"] = (
+            ultima.dt.strftime("%d/%m/%Y").fillna("")
+        )
+        cols_detalhe["Maciça"] = (
+            df_f.get("janela_macica", vazio).fillna("")
+        )
+    detalhe = pd.DataFrame({
+        **cols_detalhe,
         "Data Retorno": df_f["dt_retorno"],
         "Retorno INSS": retorno_txt,
         "Elegibilidade": df_f["flag_elegibilidade"],
@@ -1630,9 +1669,11 @@ def _texto_promessas_caption(totais: dict, ref_label: str) -> str:
     """Trecho "Promessas: ..." do caption do topo de Reconquista.
 
     Fora da V3 (< 09/2026) e a contagem do export, com o fim de
-    relacionamento em `ref_label`. Na V3 e a Promessa Diaria do proprio
-    mes; nao importada/erro (ou valor None) vira "—" com o motivo —
-    nunca 0 nem o numero do export.
+    relacionamento em `ref_label`. Na V3 e a Promessa Diaria do periodo
+    (mes de `dt_promessa` em 09-10/2026; maciça vigente a partir de
+    11/2026, rotulada "Maciça AAAAMM"); nao importada/erro/reimportar
+    (ou valor None) vira "—" com o motivo — nunca 0 nem o numero do
+    export.
     """
     status = totais.get("promessa_status", PROMESSA_FORA)
     if status == PROMESSA_FORA:
@@ -1642,8 +1683,16 @@ def _texto_promessas_caption(totais: dict, ref_label: str) -> str:
         )
     if status == PROMESSA_NAO_IMPORTADA:
         return "Promessas: — (Promessa Diária não importada)"
+    if status == PROMESSA_REIMPORTAR:
+        return "Promessas: — (Promessa Diária na regra antiga — reimportar)"
     if status == PROMESSA_ERRO:
         return "Promessas: — (Promessa Diária indisponível)"
+    rotulo_macica = rotulo_promessa_macica(totais)
+    if rotulo_macica:
+        return (
+            f"Promessas: {_fmt_contagem(totais.get('promessas'))} "
+            f"elegíveis · Promessa Diária da {rotulo_macica}"
+        )
     return (
         f"Promessas: {_fmt_contagem(totais.get('promessas'))} elegíveis "
         "(Promessa Diária do mês)"
@@ -1746,8 +1795,10 @@ def _render_reconquista_carteira(mes: int, ano: int) -> None:
     quebras do escopo inteiro, filtros so no detalhe. Baixa prioridade
     conta como elegivel mas vem depois das prioritarias (decisao do
     usuario). Badges "Prometido"/"Efetivado" cruzam a ADE com a Promessa
-    Diaria e a liga dos periodos >= o da carteira; indisponivel nunca
-    vira "nao trabalhado". Ver business-rules.md § "Carteira Elegivel".
+    Diaria e a liga dos periodos >= o da carteira; "Prometido" tambem
+    vale para promessa do periodo M-1 com status ainda PROMESSA / FDR E
+    PROMESSA (ref = M-1, anterior a foto). Indisponivel nunca vira "nao
+    trabalhado". Ver business-rules.md § "Carteira Elegivel".
     """
     mes_label = f"{mes:02d}/{ano}"
     try:
@@ -1816,7 +1867,8 @@ def _render_reconquista_carteira(mes: int, ano: int) -> None:
     st.caption(
         "Desde a foto: "
         f"**{'indisponível' if prom is None else formatar_numero(prom)}** "
-        "já prometido(s) (Promessa Diária) · "
+        "já prometido(s) (Promessa Diária; inclui promessa do mês "
+        "anterior ainda em aberto) · "
         f"**{'indisponível' if efet is None else formatar_numero(efet)}** "
         "já efetivado(s) (liga) · "
         f"{_fmt_contagem(t.get('sem_consultor'))} sem consultor "
@@ -2025,7 +2077,9 @@ def _render_reconquista(reconquista: dict | None):
 
     Promessa V3 (>= 09/2026, `promessa_status != PROMESSA_FORA`): a
     sub-aba "Promessa Diária" entra entre Liga e Por Loja, e o caption
-    do topo conta as Promessas pela Promessa Diaria do mes.
+    do topo conta as Promessas pela Promessa Diaria do periodo (mes de
+    `dt_promessa` ate 10/2026; maciça vigente a partir de 11/2026, com o
+    rotulo "Maciça AAAAMM" no caption e na sub-nav).
 
     Carteira Elegivel (>= 10/2026, `carteira_elegivel_vigente`): a
     sub-aba "Carteira Elegível" SUBSTITUI Por Loja e Detalhamento — o
@@ -2109,7 +2163,8 @@ def _render_reconquista(reconquista: dict | None):
     # carrega o recorte de cada sub-aba.
     _periodo_sub = {
         "Liga": apur_label,
-        "Promessa Diária": apur_label,
+        # >= 11/2026 a Promessa Diaria conta pela maciça, nao pelo mes.
+        "Promessa Diária": rotulo_promessa_macica(totais) or apur_label,
         "Carteira Elegível": apur_label,
         "Fim de relacionamento — Liga": apur_label,
         "Por Loja": apur_label,

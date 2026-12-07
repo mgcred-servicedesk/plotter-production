@@ -29,7 +29,9 @@ defasagem (`liga_vigente`, `totais_liga`,
 do arquivo do banco (view `v_reconquista_promessa`, migration 137), pelo
 mes de `dt_promessa`, sem defasagem: `promessa_v3_vigente`,
 `totais_promessa`, `marcar_efetivada` (badge pela liga),
-`promessas_por_loja` e `promessas_por_consultor`.
+`promessas_por_loja` e `promessas_por_consultor`. **A partir de
+11/2026** o periodo passa a ser a macica vigente (periodo M = macica
+M+1): `promessa_por_macica`, `macica_do_periodo`.
 
 ## O que NAO veio para ca
 
@@ -105,12 +107,23 @@ LIGA_ERRO = "erro"                    # falha ao ler a liga
 # regra. Antes dela, Promessas seguem do export (legado intocado).
 _PROMESSA_V3_INICIO = (2026, 9)
 
-# Estados da Promessa Diaria, analogos aos LIGA_*. NAO_IMPORTADA/ERRO
-# => card "—" + aviso; nunca 0 nem o numero do export.
+# Primeira apuracao (ano, mes) em que o periodo da Promessa Diaria e
+# definido pela MACICA VIGENTE, e nao mais pelo mes de dt_promessa
+# (decisao de 07/12/2026). Regra fixa: o periodo M mede a macica M+1
+# (`macica_do_periodo`). Constante propria: e outra regra que a V3, e
+# 09-10/2026 continuam como importados (pela data). Comecava em 12/2026;
+# no mesmo dia o usuario antecipou para 11/2026: a macica 202612 (janela
+# 05/11 a 02/12, inclusive as promessas de 01-02/12) e de novembro.
+_PROMESSA_MACICA_INICIO = (2026, 11)
+
+# Estados da Promessa Diaria, analogos aos LIGA_*. NAO_IMPORTADA/ERRO/
+# REIMPORTAR => card "—" + aviso; nunca 0 nem o numero do export.
 PROMESSA_FORA = "fora"                    # apuracao < 09/2026: export
 PROMESSA_OK = "ok"                        # periodo importado
 PROMESSA_NAO_IMPORTADA = "nao_importada"  # periodo sem linhas (pre-RLS)
 PROMESSA_ERRO = "erro"                    # falha ao ler a promessa
+# Periodo por macica (>= 11/2026) com dado da regra antiga (pre-RLS).
+PROMESSA_REIMPORTAR = "reimportar"
 
 # Estados da Cobranca Consignavel (`consignavel_status`). Sem
 # "nao importada": o frame sai de `v_contratos_dashboard`, e mes sem
@@ -493,10 +506,20 @@ def efetivadas_por_consultor_liga(liga: pd.DataFrame) -> pd.DataFrame:
 # Reconquista V3 — Promessa Diaria (a partir de 09/2026)
 #
 # Arquivo do banco, 1 linha por ADE (co_adesao) por periodo. Fonte:
-# view `v_reconquista_promessa`. Periodo = mes de dt_promessa, SEM
-# defasagem. Promessas = linhas `elegivel = true` (fluxo: inclui as
-# que depois efetivaram); `retorno_inss` nao filtra a contagem. O
-# badge "Efetivada" vem SO da liga. Ver docs/agents/business-rules.md.
+# view `v_reconquista_promessa`. O que define o periodo depende da
+# apuracao:
+#   - 09-10/2026: mes de dt_promessa, SEM defasagem (como importados);
+#   - >= 11/2026 (`promessa_por_macica`): a MACICA VIGENTE — o periodo
+#     M guarda so as linhas da macica M+1 (`macica_do_periodo`; ex.
+#     11/2026 -> 202612, 12/2026 -> 202701). Periodo por macica com
+#     linha sem `macica` ou de outra macica e dado da regra antiga:
+#     PROMESSA_REIMPORTAR, nunca contado (decidido no loader, antes do
+#     RLS).
+# Promessas = linhas `elegivel = true` do periodo (fluxo: inclui as que
+# depois efetivaram), nos dois regimes; `retorno_inss` nao filtra a
+# contagem. O badge "Efetivada" vem SO da liga e compara por periodo
+# (ano, mes), nunca pelo mes de dt_promessa. Ver
+# docs/agents/business-rules.md.
 # ══════════════════════════════════════════════════════
 
 # Rotulos do arquivo, comparados SEM acento dos dois lados: o dado
@@ -514,6 +537,74 @@ def promessa_v3_vigente(mes: int, ano: int) -> bool:
     export (legado).
     """
     return (ano, mes) >= _PROMESSA_V3_INICIO
+
+
+def promessa_por_macica(mes: int, ano: int) -> bool:
+    """O periodo (mes, ano) da Promessa Diaria e definido pela macica?
+
+    Corte por data (decisao de 07/12/2026): a partir de 11/2026 o
+    periodo M guarda so as promessas da macica M+1. Antes disso
+    (09-10/2026) o periodo e o mes de dt_promessa, sem recalculo.
+    """
+    return (ano, mes) >= _PROMESSA_MACICA_INICIO
+
+
+def macica_do_periodo(mes: int, ano: int) -> int:
+    """Macica (AAAAMM) que o periodo (mes, ano) mede: a do mes seguinte.
+
+    Regra fixa, com virada de ano: 11/2026 -> 202612; 12/2026 -> 202701;
+    01/2027 -> 202702; 12/2027 -> 202801.
+    """
+    prox_mes, prox_ano = _mes_apuracao_seguinte(mes, ano)
+    return prox_ano * 100 + prox_mes
+
+
+def _motivo_reimportar_promessa(
+    df: pd.DataFrame, mes: int, ano: int
+) -> Optional[str]:
+    """Periodo por macica com dado da regra antiga? Devolve o motivo.
+
+    Recebe o frame GLOBAL (antes do RLS) ja lido e nao vazio de um
+    periodo em que `promessa_por_macica` vale. Qualquer linha sem
+    `macica` (coluna ausente, valor nulo ou nao numerico) ou de outra
+    macica que nao `macica_do_periodo` significa que o periodo foi
+    gravado pela regra antiga (mes de dt_promessa) ou misturado: contar
+    daria um numero com cara de certo. `None` = periodo consistente.
+    """
+    alvo = macica_do_periodo(mes, ano)
+    if "macica" not in df.columns:
+        return "a view nao expoe a coluna macica"
+    macica = pd.to_numeric(df["macica"], errors="coerce")
+    nulas = int(macica.isna().sum())
+    if nulas:
+        return f"{nulas} de {len(df)} linha(s) sem macica"
+    outras = int(macica.ne(alvo).sum())
+    if outras:
+        return (
+            f"{outras} de {len(df)} linha(s) de macica diferente de "
+            f"{alvo}"
+        )
+    return None
+
+
+def _janela_macica(df: pd.DataFrame) -> Tuple[Optional[str], int]:
+    """Texto de `janela_macica` do periodo e quantos valores distintos.
+
+    Esperado: um unico valor (a janela e da macica, nao da linha). Mais
+    de um => o mais frequente (empate: o primeiro em ordem alfabetica,
+    para ser deterministico); o chamador loga. Sem coluna ou so nulos
+    => (None, 0).
+    """
+    if "janela_macica" not in df.columns:
+        return None, 0
+    textos = df["janela_macica"].dropna().astype(str).str.strip()
+    textos = textos[textos.ne("")]
+    if textos.empty:
+        return None, 0
+    contagem = textos.value_counts()
+    maximo = contagem.max()
+    escolhido = sorted(contagem[contagem.eq(maximo)].index)[0]
+    return escolhido, int(len(contagem))
 
 
 def _rotulo_sem_acento(serie: pd.Series) -> pd.Series:
@@ -828,27 +919,99 @@ def marcar_trabalhado(
     """Badges "Prometido MM/AAAA" e "Efetivado MM/AAAA" na carteira.
 
     A carteira e uma foto: o cliente pode ter sido trabalhado depois do
-    import. Cruza por ADE com periodos (ano, mes) >= o da carteira:
+    import. Cruza por ADE:
       - prometido = ADE em QUALQUER linha da Promessa Diaria (elegivel ou
-        nao — e acao feita sobre o cliente, nao a conta do card);
-      - efetivado = ADE na liga com `qtde = 1`.
-    Mesma mecanica de `marcar_efetivada` (a promessa entra como "liga"
-    com qtde 1). Fonte `None` (falha de leitura) => coluna NA
-    ("indisponivel"), nunca False.
+        nao — e acao feita sobre o cliente, nao a conta do card) num
+        periodo >= o da carteira, OU numa linha do periodo M-1 cujo
+        `status_cliente_atual` ainda e PROMESSA / FDR E PROMESSA
+        (`_marcar_prometido`, decisao de 07/12/2026);
+      - efetivado = ADE na liga com `qtde = 1` num periodo >= o da
+        carteira (`marcar_efetivada`).
+    Fonte `None` (falha de leitura) => coluna NA ("indisponivel"),
+    nunca False.
     """
     if carteira is None:
         return pd.DataFrame()
-    prom_como_liga = (
-        None if promessas is None
-        else promessas.assign(qtde=1) if not promessas.empty
-        else promessas
-    )
-    df = marcar_efetivada(carteira, prom_como_liga).rename(columns={
-        "efetivada": "prometido", "efetivada_ref": "prometido_ref",
-    })
+    df = _marcar_prometido(carteira, promessas)
     return marcar_efetivada(df, liga).rename(columns={
         "efetivada": "efetivado", "efetivada_ref": "efetivado_ref",
     })
+
+
+def _marcar_prometido(
+    carteira: pd.DataFrame, promessas: Optional[pd.DataFrame]
+) -> pd.DataFrame:
+    """Colunas `prometido` / `prometido_ref` da Carteira Elegivel.
+
+    Para a linha da carteira de periodo M, casa por ADE com uma linha da
+    Promessa Diaria:
+      - de periodo >= M, qualquer que seja o status (regra original);
+      - de periodo M-1, so se `status_cliente_atual` ainda e PROMESSA ou
+        FDR E PROMESSA (sem acento/caixa, `_rotulo_sem_acento`). Virou
+        RECONQUISTA ou outro valor => nao vale. M-2 e anteriores nunca.
+    `prometido_ref` = o periodo MAIS ANTIGO entre os que casaram (o
+    "primeiro periodo", como `efetivada_ref`): se casar em M-1 e em
+    >= M, aponta M-1, quando a promessa foi feita.
+
+    `promessas=None` (falha de leitura) => NA, nunca False. Linha de M-1
+    que casa por ADE sem a coluna `status_cliente_atual` LEVANTA
+    (KeyError): sem o status nao da para julgar, e "nao prometido" seria
+    um badge com cara de certo.
+    """
+    df = carteira.copy()
+    if promessas is None:
+        df["prometido"] = pd.Series(pd.NA, index=df.index, dtype="boolean")
+        df["prometido_ref"] = pd.Series(None, index=df.index, dtype=object)
+        return df
+
+    df["prometido"] = pd.Series(False, index=df.index, dtype="boolean")
+    df["prometido_ref"] = pd.Series(None, index=df.index, dtype=object)
+    if df.empty or promessas.empty:
+        return df
+
+    lado_cart = pd.DataFrame({
+        "_linha": range(len(df)),
+        "_ade": pd.to_numeric(df["co_adesao"], errors="coerce").to_numpy(),
+        "_chave_cart": (
+            pd.to_numeric(df["ano"], errors="coerce") * 12
+            + pd.to_numeric(df["mes"], errors="coerce")
+        ).to_numpy(),
+    }).dropna()
+    lado_prom = pd.DataFrame({
+        "_ade": pd.to_numeric(promessas["co_adesao"], errors="coerce"),
+        "_chave_prom": (
+            pd.to_numeric(promessas["ano"], errors="coerce") * 12
+            + pd.to_numeric(promessas["mes"], errors="coerce")
+        ),
+        "_pos": range(len(promessas)),
+    }).dropna(subset=["_ade", "_chave_prom"])
+
+    cruz = lado_cart.merge(lado_prom, on="_ade", how="inner")
+    if cruz.empty:
+        return df
+    no_periodo_ou_depois = cruz["_chave_prom"] >= cruz["_chave_cart"]
+    anterior = cruz["_chave_prom"] == cruz["_chave_cart"] - 1
+    if anterior.any():
+        if "status_cliente_atual" not in promessas.columns:
+            raise KeyError("status_cliente_atual")
+        status = _rotulo_sem_acento(
+            promessas["status_cliente_atual"]
+        ).to_numpy()[cruz["_pos"].astype(int).to_numpy()]
+        ainda_promessa = pd.Series(status, index=cruz.index).isin(
+            [_STATUS_SO_PROMESSA, _STATUS_FDR_E_PROMESSA]
+        )
+        anterior = anterior & ainda_promessa
+    cruz = cruz[no_periodo_ou_depois | anterior]
+    if cruz.empty:
+        return df
+    primeira = cruz.groupby("_linha")["_chave_prom"].min().astype(int)
+
+    posicoes = primeira.index.to_numpy()
+    df.iloc[posicoes, df.columns.get_loc("prometido")] = True
+    df.iloc[posicoes, df.columns.get_loc("prometido_ref")] = (
+        _rotulo_mes(primeira).to_numpy()
+    )
+    return df
 
 
 def ordenar_carteira(df: pd.DataFrame) -> pd.DataFrame:

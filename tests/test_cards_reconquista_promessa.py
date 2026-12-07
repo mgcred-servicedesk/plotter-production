@@ -42,7 +42,7 @@ def _dados(promessa_status="ok", **totais_extra):
             pct_retorno_aceito=50.0, fdr_e_promessa=10, so_promessa=32,
             promessas_efetivadas=6,
         )
-    elif promessa_status in ("nao_importada", "erro"):
+    elif promessa_status in ("nao_importada", "erro", "reimportar"):
         totais.update(
             promessas=None, nao_elegiveis=None, retorno_aceito=None,
             retorno_pendente=None, retorno_nao_aceito=None,
@@ -201,3 +201,94 @@ class TestCardPromessaForaDaV3:
         at = _rodar(_dados("fora", liga_status="fora"), mes=8, ano=2026)
         captions = " ".join(c.value for c in at.caption)
         assert "Promessa Diária" not in captions
+
+
+_JANELA = "Maciça 202612 | 05/11 a 02/12"
+
+
+@pytest.mark.unit
+class TestRotuloPromessaMacica:
+    """`rotulo_promessa_macica`: periodo por maciça (>= 11/2026)."""
+
+    @pytest.mark.parametrize("totais,esperado", [
+        ({}, None),
+        ({"promessa_macica": None, "promessa_janela": _JANELA}, None),
+        ({"promessa_macica": 202612}, "Maciça 202612"),
+        ({"promessa_macica": 202612, "promessa_janela": _JANELA},
+         "Maciça 202612 (05/11 a 02/12)"),
+        ({"promessa_macica": 202612,
+          "promessa_janela": "Maciça 202612 |  3/12  a  5/01 "},
+         "Maciça 202612 (3/12 a 5/01)"),
+        ({"promessa_macica": 202612, "promessa_janela": "Maciça 202612"},
+         "Maciça 202612"),
+        ({"promessa_macica": 202612, "promessa_janela": "x | sem datas"},
+         "Maciça 202612"),
+        ({"promessa_macica": 202612, "promessa_janela": 123},
+         "Maciça 202612"),
+    ])
+    def test_rotulo(self, totais, esperado):
+        from src.dashboard.ui.kpi_cards_reforma import rotulo_promessa_macica
+
+        assert rotulo_promessa_macica(totais) == esperado
+
+
+@pytest.mark.unit
+class TestCardPromessaPorMacica:
+    def test_ok_mostra_a_macica_e_a_janela(self):
+        at = _rodar(
+            _dados("ok", promessa_macica=202612, promessa_janela=_JANELA),
+            mes=11,
+        )
+        txt = _texto(_card_promessas(at))
+        assert "42" in txt
+        assert "Maciça 202612 (05/11 a 02/12)" in txt
+        captions = " ".join(c.value for c in at.caption)
+        assert (
+            "**Promessas** = promessas da Maciça 202612 (05/11 a 02/12) "
+            "(Promessa Diária)"
+        ) in captions
+        assert "promessas feitas em" not in captions
+
+    def test_janela_que_nao_casa_mostra_so_a_macica(self):
+        at = _rodar(
+            _dados("ok", promessa_macica=202612,
+                   promessa_janela="formato inesperado"),
+            mes=11,
+        )
+        txt = _texto(_card_promessas(at))
+        assert "Maciça 202612" in txt
+        assert "Maciça 202612 (" not in txt
+
+    @pytest.mark.parametrize("mes,rotulo", [(9, "Set/2026"), (10, "Out/2026")])
+    def test_antes_de_novembro_nada_muda(self, mes, rotulo):
+        at = _rodar(_dados("ok", promessa_macica=None), mes=mes)
+        assert "Maciça" not in _card_promessas(at)
+        captions = " ".join(c.value for c in at.caption)
+        assert f"promessas feitas em {rotulo}" in captions
+        assert "Maciça" not in captions
+
+    def test_reimportar_mostra_traco_e_avisa_com_a_macica(self):
+        at = _rodar(
+            _dados("reimportar", promessa_macica=202612), mes=11,
+        )
+        txt = _texto(_card_promessas(at))
+        assert "—" in txt
+        assert "Promessa Diária na regra antiga — reimportar" in txt
+        assert "Maciça 202612" in txt
+        assert "Retorno INSS" not in txt
+        avisos = " ".join(w.value for w in at.warning)
+        assert (
+            "Promessa Diária de 11/2026 está na regra antiga (data da "
+            "promessa). Reimporte o arquivo no angry-man para contar pela "
+            "Maciça 202612."
+        ) in avisos
+        assert not at.error
+
+    def test_reimportar_nunca_mostra_numero(self):
+        at = _rodar(
+            _dados("reimportar", promessa_macica=202612,
+                   promessas_anterior=99),
+            mes=11,
+        )
+        txt = _texto(_card_promessas(at)).replace("202612", "")
+        assert not re.search(r"\d", txt), txt

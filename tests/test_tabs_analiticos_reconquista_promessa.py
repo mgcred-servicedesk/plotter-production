@@ -246,3 +246,106 @@ class TestCaptionTopo:
         d["totais"]["promessas"] = 7
         cap = self._caption(d)
         assert "Promessas: 7 (fim de relacionamento em 08/2026)" in cap
+
+
+_JANELA = "Maciça 202612 | 05/11 a 02/12"
+
+
+def _dict_macica(status="ok", janela=_JANELA) -> dict:
+    """11/2026: periodo pela maciça 202612 (contrato do loader)."""
+    d = _dict(status)
+    d["apuracao_mes"], d["apuracao_ano"] = 11, 2026
+    d["ref_mes"], d["ref_ano"] = 10, 2026
+    d["totais"]["promessa_macica"] = 202612
+    d["totais"]["promessa_janela"] = janela if status == "ok" else None
+    if status == "ok":
+        prom = d["promessas"]
+        prom["macica"] = 202612
+        prom["janela_macica"] = [_JANELA, _JANELA, _JANELA, None]
+        prom["dt_ultima_promessa"] = [
+            "2026-11-15", None, "2026-11-20", "2026-11-21",
+        ]
+    return d
+
+
+def _dict_legado(mes: int) -> dict:
+    """09-10/2026: periodo pelo mes de dt_promessa, sem maciça."""
+    d = _dict("ok")
+    d["apuracao_mes"], d["apuracao_ano"] = mes, 2026
+    d["ref_mes"], d["ref_ano"] = mes - 1, 2026
+    d["totais"]["promessa_macica"] = None
+    d["totais"]["promessa_janela"] = None
+    return d
+
+
+@pytest.mark.unit
+class TestPromessaPorMacica:
+    def test_subnav_rotula_pela_macica_com_janela(self):
+        opcoes = _opcoes_nav(_rodar(_dict_macica(), nav=None))
+        assert any(
+            o.endswith("Promessa Diária · Maciça 202612 (05/11 a 02/12)")
+            for o in opcoes
+        ), opcoes
+
+    @pytest.mark.parametrize("mes", [9, 10])
+    def test_subnav_antes_de_novembro_segue_o_mes(self, mes):
+        opcoes = _opcoes_nav(_rodar(_dict_legado(mes), nav=None))
+        assert any(
+            o.endswith(f"Promessa Diária · {mes:02d}/2026") for o in opcoes
+        ), opcoes
+
+    def test_caption_da_subaba_fala_da_macica(self):
+        at = _rodar(_dict_macica())
+        caps = " ".join(c.value for c in at.caption)
+        assert (
+            "linhas da Promessa Diária da **Maciça 202612 (05/11 a 02/12)**"
+        ) in caps
+
+    def test_caption_do_topo_fala_da_macica(self):
+        caps = " ".join(
+            c.value for c in _rodar(_dict_macica(), nav=None).caption
+        )
+        assert (
+            "Promessas: 3 elegíveis · Promessa Diária da Maciça 202612 "
+            "(05/11 a 02/12)"
+        ) in caps
+        assert "do mês" not in caps
+
+    def test_detalhe_ganha_ultima_promessa_e_macica(self):
+        df = _tabela(_rodar(_dict_macica()))
+        assert list(df.columns[:4]) == [
+            "ADE", "Data Promessa", "Última Promessa", "Maciça",
+        ]
+        df = df.set_index("ADE")
+        assert df.loc[1, "Última Promessa"] == "15/11/2026"
+        assert df.loc[2, "Última Promessa"] == ""
+        assert df.loc[1, "Maciça"] == _JANELA
+
+    @pytest.mark.parametrize("mes", [9, 10])
+    def test_detalhe_antes_de_novembro_fica_identico(self, mes):
+        df = _tabela(_rodar(_dict_legado(mes)))
+        assert "Última Promessa" not in df.columns
+        assert "Maciça" not in df.columns
+        assert list(df.columns[:3]) == ["ADE", "Data Promessa", "Data Retorno"]
+
+    def test_reimportar_avisa_nao_lista_e_mantem_a_subaba(self):
+        at = _rodar(_dict_macica("reimportar"))
+        assert any("Promessa Diária" in o for o in _opcoes_nav(at))
+        avisos = " ".join(w.value for w in at.warning)
+        assert (
+            "Promessa Diária de 11/2026 está na regra antiga (data da "
+            "promessa). Reimporte o arquivo no angry-man para contar pela "
+            "Maciça 202612."
+        ) in avisos
+        assert len(at.dataframe) == 0
+        assert not at.error
+
+    def test_reimportar_no_caption_do_topo_vira_traco(self):
+        caps = " ".join(
+            c.value
+            for c in _rodar(_dict_macica("reimportar"), nav=None).caption
+        )
+        assert (
+            "Promessas: — (Promessa Diária na regra antiga — reimportar)"
+        ) in caps
+        assert "Promessas: 0" not in caps

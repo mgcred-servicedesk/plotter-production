@@ -267,8 +267,9 @@ tipo = "loja" if sel == "Lojas" else "consultor"
 fixo** (Pagas/Em Análise/Cancelados, Lojas/Consultores). Quando o rótulo
 carrega dado — a sub-nav de Reconquista mostra o período ("Liga ·
 09/2026", "Promessa Diária · 09/2026", "Detalhamento · todos os meses";
-o escopo "Fim de relacionamento · mês" do Detalhamento saiu em
-02/10/2026) — use
+a partir de 11/2026, "Promessa Diária · Maciça 202612 (05/11 a 02/12)",
+via `rotulo_promessa_macica` em `ui/kpi_cards_reforma.py`; o escopo
+"Fim de relacionamento · mês" do Detalhamento saiu em 02/10/2026) — use
 `st.pills`, pelo mesmo motivo que tirou o `sac.tabs` das sub-navs: o
 `sac` roda em iframe, o que não cabe fica **inacessível** e o CSS do
 documento pai não atravessa. Rótulo que cresce com o dado não tem

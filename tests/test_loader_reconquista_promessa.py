@@ -17,6 +17,7 @@ from src.dashboard.kpis.reconquista import (
     PROMESSA_FORA,
     PROMESSA_NAO_IMPORTADA,
     PROMESSA_OK,
+    PROMESSA_REIMPORTAR,
 )
 
 
@@ -375,3 +376,159 @@ class TestSemConsultorIdentificadoLoader:
         assert out["promessas_por_consultor"] is None
         assert out["totais"]["promessa_status"] == PROMESSA_OK
         assert not out["promessas_por_loja"].empty
+
+
+_JANELA_202701 = "Maciça 202701 | 03/12 a 05/01"
+
+
+def _promessa_macica(macica=202701, janela=_JANELA_202701):
+    """Promessa Diaria do periodo 12/2026 gravada pela macica (mig. 157):
+    a mesma base de `_promessa`, com as colunas novas no fim."""
+    df = _promessa().assign(ano=2026, mes=12)
+    df["macica"] = macica
+    df["janela_macica"] = janela
+    df["dt_ultima_promessa"] = pd.Timestamp("2026-12-04")
+    return df
+
+
+@pytest.mark.unit
+class TestPromessaPorMacicaLoader:
+    """Decisao de 07/12/2026: >= 12/2026 o periodo M conta a macica M+1.
+    Dado da regra antiga num periodo por macica NUNCA vira numero."""
+
+    def _assert_reimportar(self, out):
+        t = out["totais"]
+        assert t["promessa_status"] == PROMESSA_REIMPORTAR
+        assert t["promessas"] is None
+        assert t["promessas_efetivadas"] is None
+        assert t["nao_elegiveis"] is None
+        assert t["promessa_macica"] == 202701
+        assert t["promessa_janela"] is None
+        assert out["promessas"].empty
+        assert out["promessas_por_loja"].empty
+        assert out["promessas_por_consultor"].empty
+
+    def test_ok_pela_macica_conta_e_rotula(self, ambiente):
+        ambiente["promessa"] = _promessa_macica()
+        out = loaders.carregar_reconquista(12, 2026)
+        t = out["totais"]
+        assert ambiente["chamadas_promessa"] == [(12, 2026)]
+        assert t["promessa_status"] == PROMESSA_OK
+        assert t["promessas"] == 5          # contagem segue elegivel=true
+        assert t["promessa_macica"] == 202701
+        assert t["promessa_janela"] == _JANELA_202701
+        assert not out["promessas_por_loja"].empty
+
+    def test_view_sem_coluna_macica_reimporta(self, ambiente):
+        """Periodo 12/2026 gravado pela regra antiga (as 66 linhas de
+        hoje): view sem as colunas da 157."""
+        ambiente["promessa"] = _promessa().assign(ano=2026, mes=12)
+        self._assert_reimportar(loaders.carregar_reconquista(12, 2026))
+
+    def test_uma_linha_sem_macica_reimporta(self, ambiente):
+        prom = _promessa_macica()
+        prom["macica"] = prom["macica"].astype(object)
+        prom.loc[prom["co_adesao"] == 104, "macica"] = None
+        ambiente["promessa"] = prom
+        self._assert_reimportar(loaders.carregar_reconquista(12, 2026))
+
+    def test_macica_diferente_reimporta(self, ambiente):
+        prom = _promessa_macica()
+        prom.loc[prom["co_adesao"] == 100, "macica"] = 202612
+        ambiente["promessa"] = prom
+        self._assert_reimportar(loaders.carregar_reconquista(12, 2026))
+
+    def test_reimportar_decidido_antes_do_rls(self, ambiente):
+        """A linha antiga esta fora do escopo do perfil: mesmo assim o
+        periodo inteiro e REIMPORTAR (o recorte nao a esconde)."""
+        prom = _promessa_macica()
+        prom.loc[prom["co_adesao"] == 103, "macica"] = 202612   # L2
+        ambiente["promessa"] = prom
+        ambiente["filtro"] = lambda df: df[df["loja"] == "L1"]
+        self._assert_reimportar(loaders.carregar_reconquista(12, 2026))
+
+    def test_rls_que_esvazia_periodo_por_macica_e_zero_legitimo(
+        self, ambiente
+    ):
+        ambiente["promessa"] = _promessa_macica()
+        ambiente["filtro"] = lambda df: df.iloc[0:0]
+        t = loaders.carregar_reconquista(12, 2026)["totais"]
+        assert t["promessa_status"] == PROMESSA_OK
+        assert t["promessas"] == 0
+        assert t["promessa_janela"] == _JANELA_202701   # janela e global
+
+    def test_janelas_distintas_usa_a_mais_frequente_e_loga(
+        self, ambiente, caplog
+    ):
+        prom = _promessa_macica()
+        prom.loc[prom["co_adesao"] == 100, "janela_macica"] = "outra"
+        ambiente["promessa"] = prom
+        with caplog.at_level("WARNING", logger=loaders.logger.name):
+            t = loaders.carregar_reconquista(12, 2026)["totais"]
+        assert t["promessa_status"] == PROMESSA_OK
+        assert t["promessa_janela"] == _JANELA_202701
+        assert any("janelas" in r.getMessage() for r in caplog.records)
+
+    def test_nao_importada_e_erro_mantem_a_macica_para_o_rotulo(
+        self, ambiente
+    ):
+        ambiente["promessa"] = pd.DataFrame()
+        t = loaders.carregar_reconquista(12, 2026)["totais"]
+        assert t["promessa_status"] == PROMESSA_NAO_IMPORTADA
+        assert t["promessa_macica"] == 202701
+        assert t["promessa_janela"] is None
+
+        ambiente["promessa"] = RuntimeError("view ausente")
+        t = loaders.carregar_reconquista(12, 2026)["totais"]
+        assert t["promessa_status"] == PROMESSA_ERRO
+        assert t["promessa_macica"] == 202701
+        assert t["promessa_janela"] is None
+
+    def test_virada_de_ano_janeiro_2027_mede_fevereiro(self, ambiente):
+        ambiente["promessa"] = _promessa_macica(macica=202702).assign(
+            ano=2027, mes=1
+        )
+        t = loaders.carregar_reconquista(1, 2027)["totais"]
+        assert t["promessa_status"] == PROMESSA_OK
+        assert t["promessa_macica"] == 202702
+
+    def test_outubro_2026_segue_pela_data_sem_macica(self, ambiente):
+        """09-10/2026 ficam como importados: sem a coluna (ou com ela
+        nula) o periodo e contado normalmente, sem rotulo de macica."""
+        ambiente["promessa"] = _promessa().assign(ano=2026, mes=10)
+        t = loaders.carregar_reconquista(10, 2026)["totais"]
+        assert t["promessa_status"] == PROMESSA_OK
+        assert t["promessas"] == 5
+        assert t["promessa_macica"] is None
+        assert t["promessa_janela"] is None
+
+        prom = _promessa().assign(ano=2026, mes=10, macica=None)
+        ambiente["promessa"] = prom
+        t = loaders.carregar_reconquista(10, 2026)["totais"]
+        assert t["promessa_status"] == PROMESSA_OK
+        assert t["promessa_macica"] is None
+
+    def test_novembro_2026_mede_a_macica_202612(self, ambiente):
+        """Decisao de 07/12/2026 (vigencia antecipada): novembro e por
+        macica e mede a 202612 (janela 05/11 a 02/12)."""
+        ambiente["promessa"] = _promessa_macica(
+            macica=202612, janela="Maciça 202612 | 05/11 a 02/12"
+        ).assign(ano=2026, mes=11)
+        t = loaders.carregar_reconquista(11, 2026)["totais"]
+        assert t["promessa_status"] == PROMESSA_OK
+        assert t["promessa_macica"] == 202612
+        assert t["promessa_janela"] == "Maciça 202612 | 05/11 a 02/12"
+
+    def test_novembro_2026_gravado_pela_data_reimporta(self, ambiente):
+        """As 376 linhas de novembro gravadas hoje nao tem `macica`."""
+        ambiente["promessa"] = _promessa().assign(ano=2026, mes=11)
+        t = loaders.carregar_reconquista(11, 2026)["totais"]
+        assert t["promessa_status"] == PROMESSA_REIMPORTAR
+        assert t["promessas"] is None
+        assert t["promessa_macica"] == 202612
+
+    def test_legado_nao_tem_rotulo_de_macica(self, ambiente):
+        t = loaders.carregar_reconquista(8, 2026)["totais"]
+        assert t["promessa_status"] == PROMESSA_FORA
+        assert t["promessa_macica"] is None
+        assert t["promessa_janela"] is None

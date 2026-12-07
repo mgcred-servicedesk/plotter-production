@@ -217,6 +217,43 @@ class TestTabela:
         assert valores["Baixa prioridade"] == "1"
 
 
+def _rodar_trab(reconquista, filtro: str) -> AppTest:
+    at = AppTest.from_function(
+        _script, kwargs=dict(reconquista=reconquista, carteira=_dados()),
+    )
+    at.session_state["nav_reconquista"] = "Carteira Elegível"
+    at.session_state["rec_cart_trab"] = filtro
+    at.run()
+    assert not at.exception
+    return at
+
+
+@pytest.mark.unit
+class TestPrometidoMesAnterior:
+    """Decisao de 07/12/2026: promessa de M-1 ainda em aberto marca
+    "Prometido" com `prometido_ref` = M-1, anterior a foto da carteira.
+    A UI so exibe o ref e filtra pelo booleano."""
+
+    def test_badge_mostra_ref_anterior_a_carteira(self):
+        df = _tabela(_rodar(_reconquista(mes=11))).set_index("ADE")
+        assert df.loc[1, "Trabalhado"] == "🤝 Prometido 10/2026"
+
+    @pytest.mark.parametrize("filtro, ades", [
+        ("Prometidos", [1]),
+        ("Não trabalhados", [2]),
+    ])
+    def test_filtro_trabalhado_com_ref_anterior(self, filtro, ades):
+        df = _tabela(_rodar_trab(_reconquista(mes=11), filtro))
+        assert sorted(df["ADE"].tolist()) == ades
+
+    def test_caption_avisa_que_inclui_o_mes_anterior(self):
+        caps = " ".join(c.value for c in _rodar(_reconquista(mes=11)).caption)
+        assert (
+            "já prometido(s) (Promessa Diária; inclui promessa do mês "
+            "anterior ainda em aberto)"
+        ) in caps
+
+
 @pytest.mark.unit
 class TestEstados:
     @pytest.mark.parametrize("status, tipo, trecho", [

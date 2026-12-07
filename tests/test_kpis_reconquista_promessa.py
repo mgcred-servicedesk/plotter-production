@@ -11,7 +11,11 @@ import pandas as pd
 import pytest
 
 from src.dashboard.kpis.reconquista import (
+    _janela_macica,
+    _motivo_reimportar_promessa,
+    macica_do_periodo,
     marcar_efetivada,
+    promessa_por_macica,
     promessa_v3_vigente,
     promessas_por_consultor,
     promessas_por_loja,
@@ -43,6 +47,94 @@ class TestPromessaV3Vigente:
     def test_virada_de_ano(self):
         assert promessa_v3_vigente(12, 2025) is False
         assert promessa_v3_vigente(1, 2027) is True
+
+
+@pytest.mark.unit
+class TestPromessaPorMacica:
+    """Decisao de 07/12/2026: a partir de 11/2026 o periodo M guarda a
+    macica M+1. 09-10/2026 seguem pelo mes de dt_promessa."""
+
+    def test_outubro_2026_ainda_e_pela_data(self):
+        assert promessa_por_macica(10, 2026) is False
+
+    def test_novembro_e_dezembro_2026_sao_pela_macica(self):
+        assert promessa_por_macica(11, 2026) is True
+        assert promessa_por_macica(12, 2026) is True
+
+    def test_virada_de_ano(self):
+        assert promessa_por_macica(1, 2027) is True
+        assert promessa_por_macica(12, 2025) is False
+
+    def test_macica_do_periodo_e_o_mes_seguinte(self):
+        assert macica_do_periodo(11, 2026) == 202612
+        assert macica_do_periodo(12, 2026) == 202701
+        assert macica_do_periodo(1, 2027) == 202702
+        assert macica_do_periodo(11, 2027) == 202712
+        assert macica_do_periodo(12, 2027) == 202801
+
+
+@pytest.mark.unit
+class TestMotivoReimportar:
+    def test_sem_coluna_macica_reimporta(self):
+        df = _prom([{"co_adesao": 1}])
+        assert _motivo_reimportar_promessa(df, 12, 2026) is not None
+
+    def test_uma_linha_com_macica_nula_reimporta(self):
+        df = _prom([
+            {"co_adesao": 1, "macica": 202701},
+            {"co_adesao": 2, "macica": None},
+        ])
+        motivo = _motivo_reimportar_promessa(df, 12, 2026)
+        assert motivo is not None and "sem macica" in motivo
+
+    def test_macica_de_outro_mes_reimporta(self):
+        """202612 = o periodo gravado como se fosse 'macica do mes';
+        a regra e M+1."""
+        df = _prom([
+            {"co_adesao": 1, "macica": 202701},
+            {"co_adesao": 2, "macica": 202612},
+        ])
+        motivo = _motivo_reimportar_promessa(df, 12, 2026)
+        assert motivo is not None and "202701" in motivo
+
+    def test_macica_texto_nao_numerico_reimporta(self):
+        df = _prom([{"co_adesao": 1, "macica": "Maciça 202701"}])
+        assert _motivo_reimportar_promessa(df, 12, 2026) is not None
+
+    def test_todas_na_macica_certa_nao_reimporta(self):
+        df = _prom([
+            {"co_adesao": 1, "macica": 202701},
+            {"co_adesao": 2, "macica": 202701},
+        ])
+        assert _motivo_reimportar_promessa(df, 12, 2026) is None
+
+    def test_virada_de_ano_compara_com_a_macica_do_ano_seguinte(self):
+        df = _prom([{"co_adesao": 1, "macica": 202801}])
+        assert _motivo_reimportar_promessa(df, 12, 2027) is None
+        assert _motivo_reimportar_promessa(df, 11, 2027) is not None
+
+
+@pytest.mark.unit
+class TestJanelaMacica:
+    def test_valor_unico(self):
+        df = _prom([
+            {"co_adesao": 1, "janela_macica": "Maciça 202701 | 03/12 a 05/01"},
+            {"co_adesao": 2, "janela_macica": "Maciça 202701 | 03/12 a 05/01"},
+        ])
+        assert _janela_macica(df) == ("Maciça 202701 | 03/12 a 05/01", 1)
+
+    def test_mais_de_um_valor_usa_o_mais_frequente(self):
+        df = _prom([
+            {"co_adesao": 1, "janela_macica": "B"},
+            {"co_adesao": 2, "janela_macica": "A"},
+            {"co_adesao": 3, "janela_macica": "B"},
+        ])
+        assert _janela_macica(df) == ("B", 2)
+
+    def test_sem_coluna_ou_so_nulos_e_none(self):
+        assert _janela_macica(_prom([{"co_adesao": 1}])) == (None, 0)
+        df = _prom([{"co_adesao": 1, "janela_macica": None}])
+        assert _janela_macica(df) == (None, 0)
 
 
 @pytest.mark.unit

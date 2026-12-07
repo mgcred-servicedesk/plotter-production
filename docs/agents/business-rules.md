@@ -1244,10 +1244,28 @@ Aceleradores e a Reconquista.
 
 ## Reconquista (v2)
 
-Campanha de retenção. Fonte: export único `reconquista.xlsx`, **1 linha por
-cliente** (`co_adesao`), já classificado em `status`. Tabela `reconquista`
+Campanha de retenção. A fonte de cada indicador **depende da apuração**:
+o export original foi sendo substituído por arquivos do banco, um
+indicador por vez. Nenhum indicador mistura fontes no mesmo mês.
+
+| Apuração | Efetivadas | Promessas | Lista de trabalho |
+|---|---|---|---|
+| ≤ 08/2026 | Export, status `EFETIVADA`, defasagem de 1 mês | Export, status `PROMESSA`, defasagem de 1 mês | Export |
+| 09/2026 | [Liga](#liga--apuração-oficial-a-partir-de-092026) | [Promessa Diária](#promessa-diária--promessas-a-partir-de-092026-v3) | Export (Por Loja / Detalhamento) |
+| 10/2026 | Liga | Promessa Diária (mês de `dt_promessa`) | [Carteira Elegível](#carteira-elegível--lista-de-trabalho-a-partir-de-102026) |
+| ≥ 11/2026 | Liga | Promessa Diária [pela maciça M+1](#período-pela-maciça-a-partir-de-112026) | Carteira Elegível |
+
+Fora dessa tabela, só analítico, sem entrar em KPI nem acelerador:
+[Fim de relacionamento — Liga](#fim-de-relacionamento--liga-analítico-migration-143),
+disponível em qualquer período importado.
+
+**Export** (`reconquista_YYYYMM.xlsx`): **1 linha por cliente**
+(`co_adesao`), já classificado em `status`. Tabela `reconquista`
 (truncada e realimentada a cada carga via RPC `fn_importar_reconquista`);
 leitura pela view `v_reconquista`. Loader: `carregar_reconquista(mes, ano)`.
+**Deixou de ser importado em 10/2026**, mas a tabela e o loader continuam:
+os meses ≤ 08/2026 ainda saem dele. As regras próprias do export estão em
+[Regras do export (apurações até 08/2026)](#regras-do-export-apurações-até-082026).
 
 ### Liga — apuração oficial a partir de 09/2026
 
@@ -1334,11 +1352,11 @@ variação vs mês anterior).
 |---|---|
 | Vigência | `_PROMESSA_V3_INICIO = (2026, 9)` em `kpis/reconquista.py`. Constante **própria**: hoje coincide com `_LIGA_INICIO`, mas é outra regra |
 | Granularidade | 1 linha por proposta (`co_adesao` = ADE), **por período**. ADE única por período |
-| Período | **Mês de `dt_promessa`, sem defasagem** |
+| Período | 09–10/2026: **mês de `dt_promessa`, sem defasagem**. A partir de 11/2026: **a maciça vigente**, período M = maciça M+1 (ver [Período pela maciça](#período-pela-maciça-a-partir-de-112026)) |
 | Import (angry-man) | Card "Reconquista — Promessa Diária" (key `reconquista_promessa`), **com período obrigatório** |
-| Tabela / view | `reconquista_promessa` / `v_reconquista_promessa` (migration 137) |
+| Tabela / view | `reconquista_promessa` / `v_reconquista_promessa` (migration 137; colunas da maciça na 157) |
 | RPC | `fn_importar_reconquista_promessa(p_periodo_id, p_rows)`: apaga e regrava **só o período**, set-based |
-| Helpers | `promessa_v3_vigente`, `totais_promessa`, `marcar_efetivada`, `promessas_por_loja`, `promessas_por_consultor` (`kpis/reconquista.py`) |
+| Helpers | `promessa_v3_vigente`, `promessa_por_macica`, `macica_do_periodo`, `totais_promessa`, `marcar_efetivada`, `promessas_por_loja`, `promessas_por_consultor` (`kpis/reconquista.py`) |
 
 **Regra de contagem:** Promessas = linhas com `elegivel = true` no
 período.
@@ -1352,9 +1370,10 @@ período.
   = `NAO ELEGIVEL` → false. O texto bruto fica em `flag_elegibilidade`.
 
 **Import (angry-man + RPC):**
-- O arquivo cobre **vários meses**. O importador envia só as linhas com
-  `dt_promessa` no mês do período escolhido e reporta as demais como
-  `descartadas`.
+- O arquivo cobre **vários meses**. Em 09–10/2026 o importador enviava só
+  as linhas com `dt_promessa` no mês do período escolhido e reportava as
+  demais como `descartadas`. A partir de 11/2026 o recorte é a maciça
+  M+1 (ver [Período pela maciça](#período-pela-maciça-a-partir-de-112026)).
 - Linha sem `co_adesao` é ignorada: linha vazia e o rodapé
   "Filtros aplicados: ..." (que vem na coluna `nu_matricula`).
 - **ADE duplicada no período bloqueia o import inteiro**: lista as ADEs e
@@ -1367,6 +1386,64 @@ período.
   (apagaria o período em silêncio), chave fora da lista fechada do
   payload, ADE duplicada, `dt_promessa` fora do mês do período e flag
   desconhecida. Recusa = lote inteiro abortado; o que estava gravado fica.
+
+#### Período pela maciça (a partir de 11/2026)
+
+**Decisão de 07/12/2026.** A partir do período **11/2026** as Promessas
+deixam de ser contadas pelo mês de `dt_promessa` e passam a ser
+contadas pela **maciça vigente**. A vigência foi decidida primeiro em
+12/2026 e antecipada no mesmo dia para 11/2026: as promessas da maciça
+202612 (janela 05/11 a 02/12), inclusive as datadas em 01–02/12,
+pertencem a novembro (confirmação do usuário).
+
+| | |
+|---|---|
+| Vigência | `_PROMESSA_MACICA_INICIO = (2026, 11)` em `kpis/reconquista.py`, constante **própria** (separada de `_PROMESSA_V3_INICIO`); teste: `promessa_por_macica(mes, ano)` |
+| Regra fixa | Período M mede a maciça **do mês seguinte** (`macica_do_periodo`): 11/2026 → `202612`; 12/2026 → `202701`; 01/2027 → `202702`; 12/2027 → `202801` |
+| Import | O importador (angry-man) e a RPC (migration 157) gravam no período M **só** as linhas da maciça M+1. A migration 158 move o corte da RPC para `2026-11-01` |
+| Colunas novas na view (no fim) | `macica` (int `AAAAMM`, NULL nas linhas antigas), `janela_macica` (texto bruto, ex. "Maciça 202701 \| 03/12 a 05/01"), `dt_ultima_promessa` (date) |
+| Contagem | **Inalterada**: linhas `elegivel = true` do período (fluxo) |
+| 09–10/2026 | Ficam **como importados** (pela data). **Não** foram recalculados |
+
+**Duas datas no detalhe:** "Data Promessa" é a `dt_promessa` do BI;
+"Última Promessa" é `dt_ultima_promessa`, que é a data que define a
+janela da maciça. As duas podem cair em meses diferentes do período
+(a janela de 202701 vai de 03/12 a 05/01).
+
+**Dado da regra antiga não vira número.** Num período por maciça,
+`carregar_reconquista` olha o frame **global, antes do RLS**: se a view
+não tem a coluna `macica`, ou qualquer linha tem `macica` nula (ou não
+numérica) ou diferente de `macica_do_periodo`, o status é
+`PROMESSA_REIMPORTAR`, com o mesmo tratamento de
+`PROMESSA_NAO_IMPORTADA` (chaves `None`, nenhuma quebra, aviso). Basta
+uma linha: contar um período misturado seria número com cara de certo.
+Decidido antes do RLS para que um recorte não esconda as linhas antigas.
+
+**Rótulos para a UI** (`totais`):
+- `promessa_macica`: `macica_do_periodo` (int) em **qualquer** estado de
+  um período por maciça (inclusive `REIMPORTAR`, `NAO_IMPORTADA` e
+  `ERRO`, para o aviso dizer qual maciça falta); `None` antes de 11/2026.
+- `promessa_janela`: texto de `janela_macica` só em `PROMESSA_OK` por
+  maciça; senão `None`. Vem do frame global (é da maciça, não do
+  escopo). Mais de um valor distinto: usa o mais frequente e loga
+  warning.
+
+**Dado real de 07/12/2026** (banco × arquivo do BI):
+- 12/2026 tinha **66** linhas gravadas pela regra antiga (sem maciça);
+  pela maciça 202701 seriam **25**.
+- 11/2026 tem **376** linhas gravadas pela data; a maciça 202612 tem
+  **391**; **346** estão nos dois. **Entram 45**: 41 datadas em 01–02/12
+  (hoje gravadas em dezembro) e 4 de novembro. **Saem 30**: 26 datadas
+  de 01 a 04/11 (maciça 202611, que pela regra seria outubro; outubro
+  segue pela data e **não** as recebe) e 4 que não constam mais no
+  arquivo do BI. Perda aceita pelo usuário.
+- Até a reimportação, 11/2026 e 12/2026 ficam em `PROMESSA_REIMPORTAR`
+  (esperado: hoje não têm a coluna `macica` preenchida).
+
+Badge "Efetivada", quebras e o badge "Prometido" da Carteira continuam
+comparando por **período** (`ano`, `mes`), nunca pelo mês de
+`dt_promessa` (o "Prometido" ganhou a exceção de M-1, ver
+[Carteira Elegível](#carteira-elegível--lista-de-trabalho-a-partir-de-102026)). Progress: `2026-12-07-promessa-por-macica.md`.
 
 **Atribuição:** igual à liga. Loja pelo `cod_bmg` (prefixo de
 `no_franquia`) com sucessora; consultor pelo nome completo + loja. Se a
@@ -1438,8 +1515,9 @@ coluna `supervisor` do arquivo (guardada só como informativo).
 | `PROMESSA_OK` | Período importado |
 | `PROMESSA_NAO_IMPORTADA` | Período sem nenhuma linha, decidido **antes do RLS** |
 | `PROMESSA_ERRO` | Falha ao ler a view |
+| `PROMESSA_REIMPORTAR` | Período ≥ 11/2026 (por maciça) com dado da regra antiga: view sem `macica`, ou linha com `macica` nula ou diferente de M+1. Decidido **antes do RLS** |
 
-Nos dois últimos casos o card mostra "—" e um aviso, as chaves de
+Nos três últimos casos o card mostra "—" e um aviso, as chaves de
 promessa em `totais` ficam `None` e nenhuma quebra é calculada. **Nunca
 0, nunca o número do export.** Período importado que o RLS esvazia é
 `PROMESSA_OK` com 0, um zero legítimo.
@@ -1456,7 +1534,9 @@ Subtexto com insights do próprio dado:
 **Sub-aba "Promessa Diária"** do analítico (entre Liga e Por Loja; só
 aparece com a V3 vigente):
 - métricas do escopo (os mesmos números do card);
-- detalhe: ADE, Data Promessa, Data Retorno, Retorno INSS, Elegibilidade,
+- detalhe: ADE, Data Promessa (a partir de 11/2026 também Última
+  Promessa; ver [Período pela maciça](#período-pela-maciça-a-partir-de-112026)),
+  Data Retorno, Retorno INSS, Elegibilidade,
   Situação mês anterior, Situação atual, Loja, Supervisor, Consultor e
   Efetivada;
 - filtros do detalhe: Loja, Consultor, Situação, Retorno INSS,
@@ -1537,7 +1617,17 @@ devolver a métrica e a coluna em `_render_reconquista_carteira`.
 **Badges "Prometido" / "Efetivado"** (a foto não muda até o próximo
 import):
 - Prometido = ADE em **qualquer** linha da Promessa Diária (elegível ou
-  não) num período ≥ o da carteira;
+  não) num período ≥ o da carteira, **ou** numa linha do período **M-1**
+  cujo `status_cliente_atual` ainda é `PROMESSA` ou `FDR E PROMESSA`
+  (comparado sem acento/caixa; decisão de 07/12/2026). Se o status
+  virou `RECONQUISTA` ou outro valor, M-1 não marca; M-2 e anteriores
+  nunca. `prometido_ref` = o período **mais antigo** que casou (M-1
+  quando casa em M-1 e em ≥ M), coerente com o "primeiro período" do
+  `efetivada_ref`. Regra em
+  `kpis/reconquista.py::_marcar_prometido`; leitura em
+  `loaders._promessa_desde` (de M-1 até o mês corrente, `status` só em
+  M-1). M-1 não importado só não marca; M-1 ilegível (ou sem a coluna
+  de status) deixa o badge "indisponível";
 - Efetivado = ADE na liga com `qtde = 1` num período ≥ o da carteira.
 
 As duas fontes são lidas **globais** (antes do RLS). Uma fonte ilegível
@@ -1591,7 +1681,76 @@ Function `reconquista-rpc` **≥ v13** (modo web).
 - **0** cruzam com a Promessa Diária ou a liga: o extrator já tira quem
   prometeu ou efetivou.
 
-### Estados (validados 100% contra o arquivo)
+### Fim de relacionamento — Liga (analítico, migration 143)
+
+**Decisão de 21/10/2026.** Foto mensal do banco com os clientes que
+encerraram o relacionamento nos últimos 90 dias (aba `Export` do
+analítico de Fim de relacionamento da liga). É **só analítico**: não
+altera card, KPI, conversão nem acelerador. `qtde = 1` aqui **não** é
+Reconquista efetivada.
+
+| | |
+|---|---|
+| Granularidade | **Foto** por competência, 1 linha por ADE (`co_adesao` única no período), inclusive `qtde = 0` |
+| Período | A **competência da visão do banco**, escolhida no import. **Não** é o mês de `data_fim_relacionamento` nem de `data_contrato` (primeira carga: 10/2026, com saídas de 08 a 10/2026) |
+| Import (angry-man) | Card "Fim de relacionamento — Liga", **com período obrigatório**; reimportar substitui só a competência |
+| Tabela / view / RPC | `fim_relacionamento_liga` / `v_fim_relacionamento_liga` / `fn_importar_fim_relacionamento_liga(p_periodo_id, p_rows)` (migration 143) |
+| Loader | `carregar_fim_relacionamento_liga(mes, ano)` — **próprio**, chamado só ao abrir a sub-aba |
+
+**Regra de contagem:** Contabilizadas = linhas com `qtde = 1`
+(`Qt Fim Relacionamento`); as de `qtde = 0` ficam guardadas e aparecem no
+detalhe como "Não contabilizadas".
+
+**A foto não é recortada de novo.** O recorte de 90 dias é do banco; nem
+o importador nem o dashboard refiltram pela data do computador, e saídas
+de meses anteriores à competência continuam no detalhe.
+
+**Import — o arquivo inteiro é recusado** (nada gravado) quando há ADE
+inválida ou repetida (inclusive linhas idênticas: nenhuma "primeira" é
+escolhida em silêncio), `qtde` fora de 0/1, data ausente ou impossível,
+lote vazio, rodapé malformado ou divergência do "Total" do BI. Se o mês
+de `Flg Max Date` do rodapé for reconhecível, precisa bater com o
+período escolhido.
+
+**Atribuição:** igual à liga. Loja pelo `cod_bmg` com sucessora;
+consultor pelo nome **exato sem diferença de caixa** + loja (não `ILIKE`,
+para `%`/`_` no nome não virarem curinga). Se a resolução falha, a view
+usa o texto do arquivo.
+
+**Status** (`carregar_fim_relacionamento_liga(...)["status"]`), decidido
+**antes do RLS**:
+
+| Valor | Quando | Tela |
+|---|---|---|
+| `ok` | Competência importada | Métricas e detalhe; RLS que esvazia o escopo mostra aviso informativo, não zero |
+| `nao_importada` | Competência sem nenhuma linha | Aviso "ainda não importado" |
+| `erro` | Falha ao ler a view | Erro explícito; nada vira zero |
+
+**Sub-aba "Fim de relacionamento — Liga"**: métricas do escopo
+(listadas, contabilizadas, não contabilizadas); detalhe que abre em
+*Todas*, com filtros Contabilizada, Loja e Consultor (os filtros recortam
+o detalhe e o CSV, não as métricas); CSV do detalhe. Aparece em qualquer
+período selecionado, sem corte de vigência.
+
+**Acesso:** tabela e view negam `anon`/`authenticated`; o dashboard lê
+com service_role e aplica `_filtro_rls_reconquista`. Escrita só pela RPC,
+via Edge Function `reconquista-rpc` **≥ v14** (JWT admin/gestor).
+Detalhes de cache e paginação: [data-layer.md](data-layer.md#fim-de-relacionamento--liga-migration-143).
+Operação do import: `angry-man/docs/importacao.md` § *Fim de
+relacionamento — Liga*.
+
+### Regras do export (apurações até 08/2026)
+
+> **Legado.** As três seções abaixo (Estados, Apuração com defasagem e
+> Elegibilidade) descrevem o **export** (`reconquista` / `v_reconquista`).
+> Valem para as apurações **≤ 08/2026** e para as sub-abas Por Loja e
+> Detalhamento (≤ 09/2026). A partir de 09/2026, Efetivadas e Promessas
+> seguem a [Liga](#liga--apuração-oficial-a-partir-de-092026) e a
+> [Promessa Diária](#promessa-diária--promessas-a-partir-de-092026-v3),
+> sem defasagem; a flag de elegibilidade da Promessa Diária e da Carteira
+> Elegível tem regra própria (flag vazia é erro, não ELEGIVEL).
+
+#### Estados (validados 100% contra o arquivo)
 
 - **EFETIVADA** — reconquista confirmada: `dt_macica > dt_fim_relacionamento`.
 - **PROMESSA** — aceite via DNA **ou** produção de CNC (exceto antecipação)
@@ -1599,7 +1758,7 @@ Function `reconquista-rpc` **≥ v13** (modo web).
   `dt_producao > dt_fim_relacionamento`) e não-efetivada.
 - **SEM RECONQUISTA** — demais (a trabalhar).
 
-### Apuração mensal com defasagem de 1 mês
+#### Apuração mensal com defasagem de 1 mês
 
 O mês de apuração `M` exibe os contratos com `dt_fim_relacionamento` em
 `M-1` (os de `M` só entram na esteira no mês seguinte). A defasagem é
@@ -1615,7 +1774,7 @@ EFETIVADA "zerada" no mês mais recente é **esperado**: depende de
 `dt_macica > dt_fim`; quando a maciça desses contratos virar (novo
 `dt_macica` no próximo export), eles migram para EFETIVADA.
 
-### Elegibilidade (coluna `flag_elegibilidade`)
+#### Elegibilidade (coluna `flag_elegibilidade`)
 
 O arquivo traz `flag_elegibilidade` (`ELEGIVEL` / `NAO ELEGIVEL`). **Só
 ELEGIVEL entram na apuração/conversão** (numerador e denominador); os
@@ -1634,18 +1793,21 @@ Somar apurações produziria uma conversão que não corresponde a prêmio
 nenhum.
 
 O **analítico** roda em outros recortes. Sub-navegação: **Liga · Promessa
-Diária · Por Loja · Detalhamento** até 09/2026, e **Liga · Promessa Diária
-· Carteira Elegível** a partir de 10/2026 (`carteira_elegivel_vigente`;
+Diária · Fim de relacionamento — Liga · Por Loja · Detalhamento** até
+09/2026, e **Liga · Promessa Diária · Carteira Elegível · Fim de
+relacionamento — Liga** a partir de 10/2026 (`carteira_elegivel_vigente`;
 ver [Carteira Elegível](#carteira-elegível--lista-de-trabalho-a-partir-de-102026)).
 Abre em Liga quando o período é contado pela liga, e em Por Loja antes
 disso. "Promessa Diária" só entra nas opções com a V3 vigente
-(`promessa_status != PROMESSA_FORA`).
+(`promessa_status != PROMESSA_FORA`). "Fim de relacionamento — Liga"
+entra com qualquer período selecionado.
 
 | Sub-aba | Recorte | Chave do loader |
 |---|---|---|
 | **Liga** | Liga do período selecionado, `qtde` 1 e 0. O filtro "Contabilizada" abre em *Contabilizadas* | `liga` |
-| **Promessa Diária** | Promessa Diária do período selecionado (mês de `dt_promessa`), elegíveis e não elegíveis, com o badge da liga. O filtro "Elegibilidade" abre em *Elegíveis*. Ver [Promessa Diária](#promessa-diária--promessas-a-partir-de-092026-v3) | `promessas`, `promessas_por_loja`, `promessas_por_consultor` |
+| **Promessa Diária** | Promessa Diária do período selecionado (mês de `dt_promessa` até 10/2026; maciça M+1 a partir de 11/2026), elegíveis e não elegíveis, com o badge da liga. O filtro "Elegibilidade" abre em *Elegíveis*. Ver [Promessa Diária](#promessa-diária--promessas-a-partir-de-092026-v3) | `promessas`, `promessas_por_loja`, `promessas_por_consultor` |
 | **Carteira Elegível** (≥ 10/2026) | Foto do mês: métricas, detalhe (prioritários primeiro, badges, link) e quebras por loja, consultor, banco, regra de pagamento e motivo de impedimento | `carregar_carteira_elegivel` (loader próprio) |
+| **Fim de relacionamento — Liga** | Foto da competência selecionada, `qtde` 1 e 0. O filtro "Contabilizada" abre em *Todas*. Ver [Fim de relacionamento — Liga](#fim-de-relacionamento--liga-analítico-migration-143) | `carregar_fim_relacionamento_liga` (loader próprio) |
 | **Por Loja** (≤ 09/2026) | Export, `dt_fim` no mês selecionado | `clientes_prox` → `por_loja_mes` |
 | **Detalhamento** (≤ 09/2026) | Export, **todos os meses**, do mais recente ao mais antigo, com o mês selecionado destacado | `clientes_todos` |
 
@@ -1664,6 +1826,10 @@ analítico):
   `vigencia`. Hoje só `ref_key` e `ref_label` são lidos pela UI.
 
 ### KPI — conversão e faixa de prêmio (substitui a meta fixa)
+
+> **Só nas apurações do export (≤ 08/2026)** e, como prévia sem faixa, na
+> sub-aba Por Loja (≤ 09/2026). Com a liga, o card mostra só a quantidade
+> de Efetivadas (ver [Liga](#liga--apuração-oficial-a-partir-de-092026)).
 
 Sem meta de 30%. O objetivo é o **% de conversão** sobre a base elegível
 = `EFETIVADA / total ELEGIVEL` do mês de referência, mapeado numa faixa
@@ -1926,11 +2092,14 @@ esteira") **não** muda.
 | Regime | Valor | Subtexto |
 |---|---|---|
 | Antes de 09/2026 (`PROMESSA_FORA`) | Promessas do export (`dt_fim` em M-1) | % da base e variação vs período anterior; "Se efetivadas" só fora da liga |
-| `PROMESSA_OK` (≥ 09/2026) | Elegíveis da Promessa Diária do mês | `_sub_promessas_v3`: retorno INSS, já efetivadas (liga), não elegíveis. **Sem** variação vs mês anterior |
+| `PROMESSA_OK` (≥ 09/2026) | Elegíveis da Promessa Diária do período (mês até 10/2026; maciça M+1 a partir de 11/2026) | `_sub_promessas_v3`: retorno INSS, já efetivadas (liga), não elegíveis; a partir de 11/2026, última linha "Maciça AAAAMM (dd/mm a dd/mm)". **Sem** variação vs mês anterior |
 | `PROMESSA_NAO_IMPORTADA` / `PROMESSA_ERRO` | "—" | "Promessa Diária não importada" / "Falha ao carregar a Promessa Diária", mais aviso acima do bloco |
+| `PROMESSA_REIMPORTAR` (≥ 11/2026) | "—" | "Promessa Diária na regra antiga — reimportar" + "Maciça AAAAMM"; aviso "Promessa Diária de MM/AAAA está na regra antiga (data da promessa). Reimporte o arquivo no angry-man para contar pela Maciça AAAAMM." |
 
 O caption do bloco passa a dizer "**Promessas** = promessas feitas em
-<mês> (Promessa Diária)" na V3. O percentual do subtexto usa ponto
+<mês> (Promessa Diária)" na V3 até 10/2026, e "**Promessas** = promessas
+da Maciça AAAAMM (dd/mm a dd/mm) (Promessa Diária)" a partir de 11/2026
+(`rotulo_promessa_macica`). O percentual do subtexto usa ponto
 (`:.1f`), como o resto do módulo: `_card_contexto` troca "," por "." no
 card inteiro. Regras completas em
 [Promessa Diária](#promessa-diária--promessas-a-partir-de-092026-v3).

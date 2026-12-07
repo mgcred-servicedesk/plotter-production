@@ -66,6 +66,7 @@ from src.dashboard.kpis.reconquista import (  # noqa: F401
     PROMESSA_FORA,
     PROMESSA_NAO_IMPORTADA,
     PROMESSA_OK,
+    PROMESSA_REIMPORTAR,
     faixa_agregada_acelerador,
     faixas_acelerador_por_qtd,
     montar_acelerador_por_consultor,
@@ -76,11 +77,13 @@ from src.dashboard.kpis.reconquista import (  # noqa: F401
     VIGENCIA_VIGENTE,
     _acelerador_vigente,
     _fatiar_ref,
+    _janela_macica,
     _juntar_producao,
     _marcar_vigencia_reconquista,
     _mask_elegivel,
     _mes_apuracao_anterior,
     _mes_apuracao_seguinte,
+    _motivo_reimportar_promessa,
     _norm_texto,
     _por_consultor_cobranca_consignavel,
     _por_consultor_reconquista,
@@ -92,9 +95,11 @@ from src.dashboard.kpis.reconquista import (  # noqa: F401
     carteira_por_loja,
     efetivadas_por_consultor_liga,
     liga_vigente,
+    macica_do_periodo,
     marcar_efetivada,
     marcar_trabalhado,
     ordenar_carteira,
+    promessa_por_macica,
     promessa_v3_vigente,
     promessas_por_consultor,
     promessas_por_loja,
@@ -2685,6 +2690,13 @@ def _promessa_periodo(mes: int, ano: int) -> pd.DataFrame:
     excecao) — `carregar_reconquista` a transforma em `PROMESSA_ERRO`,
     nunca em zero. Keyset por ``co_adesao``, UNICO por periodo
     (uq_reconquista_promessa_periodo_adesao).
+
+    Select ``*``: as colunas da macica (``macica``, ``janela_macica``,
+    ``dt_ultima_promessa``, migration 157) chegam sem mudar o Python.
+    Sem ``cache_version`` de proposito: o corpo e o proprio fetch (nao
+    uma delegacao), o TTL e de 10min, o cache entra em
+    ``CACHES_ATUALIZAR_DADOS`` e um frame anterior a 157 num periodo por
+    macica cai em PROMESSA_REIMPORTAR — falha explicita, nunca numero.
     """
     return pd.DataFrame(
         _paginar_keyset(
@@ -2888,29 +2900,47 @@ def carregar_fim_relacionamento_liga(mes: int, ano: int) -> Dict:
 
 
 _COLS_PROMESSA_BADGE = ["co_adesao", "ano", "mes"]
+# Periodo M-1 so marca se a linha ainda e PROMESSA / FDR E PROMESSA
+# (`_marcar_prometido`): o status entra so nele.
+_COLS_PROMESSA_BADGE_ANTERIOR = _COLS_PROMESSA_BADGE + [
+    "status_cliente_atual"
+]
 
 
 def _promessa_desde(mes: int, ano: int) -> pd.DataFrame:
-    """Promessa Diaria GLOBAL (sem RLS) de (mes, ano) ate o mes corrente —
-    base do badge "Prometido" da Carteira Elegivel.
+    """Promessa Diaria GLOBAL (sem RLS) de (mes, ano) MENOS UM ate o mes
+    corrente — base do badge "Prometido" da Carteira Elegivel.
+
+    O periodo M-1 entra com `status_cliente_atual` (decisao de
+    07/12/2026: promessa de M-1 ainda em PROMESSA / FDR E PROMESSA marca
+    a carteira de M); os periodos >= M, so com as colunas de sempre.
+    M-1 nao importado (vazio) nao e erro: so nao marca.
 
     Periodo a periodo via `_promessa_periodo` pelo mesmo motivo de
     `_liga_desde` (co_adesao so e unico DENTRO do periodo; keyset sobre
-    chave repetida pula linhas). Falha de qualquer periodo LEVANTA — o
-    chamador transforma em "badge indisponivel".
+    chave repetida pula linhas). Falha de qualquer periodo — inclusive
+    M-1, ou M-1 sem a coluna de status (KeyError) — LEVANTA: o chamador
+    transforma em "badge indisponivel".
     """
     hoje = datetime.now()
     inicio = ano * 12 + (mes - 1)
     fim = max(inicio, hoje.year * 12 + (hoje.month - 1))
     partes = []
-    for chave in range(inicio, fim + 1):
+    for chave in range(inicio - 1, fim + 1):
         p_ano, p_mes0 = divmod(chave, 12)
         prom_p = _promessa_periodo(p_mes0 + 1, p_ano)
         if not prom_p.empty:
-            partes.append(prom_p[_COLS_PROMESSA_BADGE])
+            colunas = (
+                _COLS_PROMESSA_BADGE_ANTERIOR
+                if chave < inicio
+                else _COLS_PROMESSA_BADGE
+            )
+            partes.append(prom_p[colunas])
     if not partes:
-        return pd.DataFrame(columns=_COLS_PROMESSA_BADGE)
-    return pd.concat(partes, ignore_index=True)
+        return pd.DataFrame(columns=_COLS_PROMESSA_BADGE_ANTERIOR)
+    return pd.concat(partes, ignore_index=True).reindex(
+        columns=_COLS_PROMESSA_BADGE_ANTERIOR
+    )
 
 
 def carregar_carteira_elegivel(mes: int, ano: int) -> Dict:
@@ -3289,6 +3319,17 @@ def carregar_reconquista(mes: int, ano: int) -> Dict:
         e PROMESSA_ERRO (falha de leitura): todas essas chaves = None —
         nunca 0, nunca o numero do export — e nenhuma quebra calculada
         (frames vazios).
+      - PROMESSA_REIMPORTAR (>= 11/2026, decidido ANTES do RLS): o
+        periodo e contado pela macica (`promessa_por_macica`), mas o
+        gravado tem linha sem `macica` (ou view sem a coluna) ou de
+        macica diferente de `macica_do_periodo` — dado da regra antiga.
+        Mesmo tratamento de NAO_IMPORTADA: chaves None, frames vazios.
+    A partir de 11/2026 o periodo M guarda as promessas da MACICA M+1
+    (decisao de 07/12/2026); 09-10/2026 seguem pelo mes de dt_promessa.
+    `totais["promessa_macica"]` (int AAAAMM) existe em qualquer estado
+    de um periodo por macica (None antes de 11/2026);
+    `totais["promessa_janela"]` e o texto de `janela_macica` so em
+    PROMESSA_OK por macica (None nos demais casos).
     O badge cruza com a liga GLOBAL dos periodos >= (mes, ano)
     (`_liga_desde`), antes do RLS. `promessas_por_consultor` e None
     quando o cadastro de supervisores nao pode ser lido — a quebra nao e
@@ -3397,10 +3438,19 @@ def carregar_reconquista(mes: int, ano: int) -> Dict:
     # liga: o vazio e decidido ANTES do RLS (escopo sem promessa e zero
     # legitimo; periodo sem import nao e), e nao importada/erro NAO viram
     # zero nem o numero do export — viram None e a UI avisa.
+    # A partir de 11/2026 o periodo e a MACICA VIGENTE (periodo M =
+    # macica M+1). Periodo por macica com qualquer linha da regra antiga
+    # (sem macica ou de outra macica) vira PROMESSA_REIMPORTAR, tambem
+    # decidido ANTES do RLS: um recorte poderia esconder as linhas
+    # antigas e deixar passar um numero misturado.
     promessas = pd.DataFrame()
     promessas_loja = pd.DataFrame()
     promessas_consultor: Optional[pd.DataFrame] = pd.DataFrame()
     promessa_status = PROMESSA_FORA
+    por_macica = promessa_v3_vigente(mes, ano) and promessa_por_macica(
+        mes, ano
+    )
+    promessa_janela: Optional[str] = None
     if promessa_v3_vigente(mes, ano):
         try:
             promessa_global = _promessa_periodo(mes, ano)
@@ -3412,11 +3462,41 @@ def carregar_reconquista(mes: int, ano: int) -> Dict:
             )
             promessa_status = PROMESSA_ERRO
         else:
-            promessa_status = (
-                PROMESSA_NAO_IMPORTADA
-                if promessa_global.empty
-                else PROMESSA_OK
+            motivo = (
+                _motivo_reimportar_promessa(promessa_global, mes, ano)
+                if por_macica and not promessa_global.empty
+                else None
             )
+            if promessa_global.empty:
+                promessa_status = PROMESSA_NAO_IMPORTADA
+            elif motivo is not None:
+                logger.warning(
+                    "Promessa Diaria %02d/%d e contada pela macica %d, "
+                    "mas o periodo gravado segue a regra antiga (%s). "
+                    "Reimportar o periodo pela macica; nada sera "
+                    "contado ate la.",
+                    mes, ano, macica_do_periodo(mes, ano), motivo,
+                )
+                promessa_status = PROMESSA_REIMPORTAR
+            else:
+                promessa_status = PROMESSA_OK
+                if por_macica:
+                    promessa_janela, n_janelas = _janela_macica(
+                        promessa_global
+                    )
+                    if n_janelas > 1:
+                        logger.warning(
+                            "Promessa Diaria %02d/%d: %d janelas de "
+                            "macica distintas no periodo; exibindo a "
+                            "mais frequente (%s).",
+                            mes, ano, n_janelas, promessa_janela,
+                        )
+                    elif promessa_janela is None:
+                        logger.warning(
+                            "Promessa Diaria %02d/%d: janela_macica "
+                            "ausente ou vazia no periodo.",
+                            mes, ano,
+                        )
 
         if promessa_status == PROMESSA_OK:
             # Badge pela liga GLOBAL (antes do RLS): a promessa e cruzada
@@ -3476,6 +3556,13 @@ def carregar_reconquista(mes: int, ano: int) -> Dict:
                 )
             })
     totais["promessa_status"] = promessa_status
+    # Rotulo da macica para a UI: existe em QUALQUER estado de um periodo
+    # por macica (inclusive REIMPORTAR/NAO_IMPORTADA/ERRO, para o aviso
+    # dizer qual macica falta); a janela so com o periodo contado (OK).
+    totais["promessa_macica"] = (
+        macica_do_periodo(mes, ano) if por_macica else None
+    )
+    totais["promessa_janela"] = promessa_janela
 
     # Previa da proxima apuracao (mes+1): exibe os clientes cujo
     # dt_fim caiu no mes selecionado, ja na esteira mas ainda sem a

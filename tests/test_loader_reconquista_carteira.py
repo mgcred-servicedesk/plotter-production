@@ -225,3 +225,79 @@ class TestPorConsultor:
         )
         out = loaders.carregar_carteira_elegivel(10, 2026)
         assert out["por_consultor"] is None
+
+
+def _prom_status(*pares, mes=9):
+    """Promessa Diaria de um periodo com `status_cliente_atual`:
+    pares (ade, status)."""
+    return pd.DataFrame({
+        "co_adesao": [a for a, _ in pares], "ano": 2026, "mes": mes,
+        "status_cliente_atual": [st for _, st in pares],
+    })
+
+
+@pytest.mark.unit
+class TestBadgePrometidoMesAnterior:
+    """Decisao de 07/12/2026: promessa de M-1 ainda em PROMESSA / FDR E
+    PROMESSA marca a carteira de M. Fontes GLOBAIS, falha => NA."""
+
+    def _carteira_out(self, ambiente):
+        return loaders.carregar_carteira_elegivel(10, 2026)
+
+    def test_m_menos_1_promessa_e_fdr_marcam(self, ambiente):
+        ambiente["promessas"] = {
+            (9, 2026): _prom_status((1, "PROMESSA"), (3, "FDR E PROMESSA")),
+        }
+        df = self._carteira_out(ambiente)["carteira"].set_index("co_adesao")
+        assert df.loc[1, "prometido_ref"] == "09/2026"
+        assert df.loc[3, "prometido_ref"] == "09/2026"
+        assert not bool(df.loc[2, "prometido"])
+
+    def test_m_menos_1_reconquista_nao_marca(self, ambiente):
+        ambiente["promessas"] = {(9, 2026): _prom_status((1, "RECONQUISTA"))}
+        out = self._carteira_out(ambiente)
+        assert not out["carteira"]["prometido"].any()
+        assert out["totais"]["prometidos"] == 0
+
+    def test_m_menos_2_nao_e_lido_nem_marca(self, ambiente):
+        ambiente["promessas"] = {
+            (8, 2026): _prom_status((1, "PROMESSA"), mes=8),
+        }
+        out = self._carteira_out(ambiente)
+        assert not out["carteira"]["prometido"].any()
+
+    def test_m_continua_marcando_como_antes(self, ambiente):
+        ambiente["promessas"] = {(10, 2026): _prom(1)}
+        df = self._carteira_out(ambiente)["carteira"].set_index("co_adesao")
+        assert df.loc[1, "prometido_ref"] == "10/2026"
+
+    def test_m_menos_1_nao_importado_nao_e_erro(self, ambiente):
+        """Vazio em 09/2026 (default do fixture) so nao marca."""
+        ambiente["promessas"] = {(10, 2026): _prom(1)}
+        out = self._carteira_out(ambiente)
+        assert out["totais"]["prometidos"] == 1
+        assert not out["carteira"]["prometido"].isna().any()
+
+    def test_falha_de_leitura_em_m_menos_1_deixa_badge_na(self, ambiente):
+        ambiente["promessas"] = {
+            (9, 2026): RuntimeError("timeout"),
+            (10, 2026): _prom(1),
+        }
+        out = self._carteira_out(ambiente)
+        assert out["status"] == CARTEIRA_OK
+        assert out["carteira"]["prometido"].isna().all()
+        assert out["totais"]["prometidos"] is None
+
+    def test_m_menos_1_sem_coluna_de_status_deixa_badge_na(self, ambiente):
+        ambiente["promessas"] = {(9, 2026): _prom(1, mes=9)}
+        out = self._carteira_out(ambiente)
+        assert out["carteira"]["prometido"].isna().all()
+
+    def test_m_menos_1_usa_a_promessa_global(self, ambiente):
+        """Promessa de M-1 registrada em outra loja ainda marca."""
+        ambiente["filtro"] = lambda df: df[df["loja"] == "L1"]
+        ambiente["promessas"] = {
+            (9, 2026): _prom_status((1, "PROMESSA")).assign(loja="L9"),
+        }
+        df = self._carteira_out(ambiente)["carteira"].set_index("co_adesao")
+        assert bool(df.loc[1, "prometido"])

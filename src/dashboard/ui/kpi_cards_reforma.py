@@ -9,6 +9,7 @@ Novo layout: 3 KPIs principais dominantes + KPIs de contexto.
 Cores semânticas: Verde (>100%), Amarelo (60-99%), Vermelho (<60%)
 """
 
+import re
 from typing import Dict, List, Optional, Sequence
 
 import pandas as pd
@@ -31,6 +32,7 @@ from src.dashboard.kpis.reconquista import (
     PROMESSA_ERRO,
     PROMESSA_FORA,
     PROMESSA_NAO_IMPORTADA,
+    PROMESSA_REIMPORTAR,
     carteira_elegivel_vigente,
 )
 from src.dashboard.kpis.prestamista import (
@@ -933,6 +935,49 @@ def _cor_texto_faixa(faixa: Dict) -> str:
     return "var(--mg-danger-text)" if ajuste <= -20 else "var(--mg-warning-text)"
 
 
+# Janela da maciça no texto bruto do arquivo ("Maciça 202701 | 03/12 a
+# 05/01"): o trecho depois do "|". Formato fora disso => sem janela.
+_RE_JANELA_MACICA = re.compile(
+    r"\d{1,2}/\d{1,2}(?:/\d{2,4})?\s+a\s+\d{1,2}/\d{1,2}(?:/\d{2,4})?"
+)
+
+
+def _janela_macica(texto) -> Optional[str]:
+    """"03/12 a 05/01" do texto bruto da janela; None se nao casar."""
+    if not isinstance(texto, str) or "|" not in texto:
+        return None
+    m = _RE_JANELA_MACICA.search(texto.split("|", 1)[1])
+    return " ".join(m.group(0).split()) if m else None
+
+
+def rotulo_promessa_macica(totais: Dict) -> Optional[str]:
+    """Rotulo do periodo das Promessas quando ele conta pela maciça.
+
+    `totais["promessa_macica"]` (AAAAMM) so existe a partir de 11/2026
+    (periodo M mede a maciça M+1). Devolve "Maciça 202612" e, com a
+    janela do arquivo (`promessa_janela`, so em PROMESSA_OK), "Maciça
+    202612 (05/11 a 02/12)". None antes de 11/2026: quem chama mantem o
+    rotulo do mes.
+    """
+    macica = totais.get("promessa_macica")
+    if macica is None:
+        return None
+    rotulo = f"Maciça {macica}"
+    janela = _janela_macica(totais.get("promessa_janela"))
+    return f"{rotulo} ({janela})" if janela else rotulo
+
+
+def texto_promessa_reimportar(mm_aaaa: str, macica) -> str:
+    """Aviso de PROMESSA_REIMPORTAR: periodo por maciça com dado gravado
+    na regra antiga (data da promessa)."""
+    alvo = f"Maciça {macica}" if macica is not None else "maciça vigente"
+    return (
+        f"Promessa Diária de {mm_aaaa} está na regra antiga (data da "
+        f"promessa). Reimporte o arquivo no angry-man para contar pela "
+        f"{alvo}."
+    )
+
+
 def _sub_promessas_v3(totais: Dict) -> str:
     """Subtexto do card Promessas na V3 (Promessa Diaria, PROMESSA_OK).
 
@@ -967,6 +1012,12 @@ def _sub_promessas_v3(totais: Dict) -> str:
         linhas.append(
             f'<span style="color: var(--mg-text-subtle);">+{nao_elegiveis:,} não '
             f'elegíveis fora da conta</span>'
+        )
+    # A partir de 11/2026 o periodo conta pela maciça: o card diz qual.
+    rotulo_macica = rotulo_promessa_macica(totais)
+    if rotulo_macica:
+        linhas.append(
+            f'<span style="color: var(--mg-text-subtle);">{rotulo_macica}</span>'
         )
     return "<br>".join(linhas)
 
@@ -1006,20 +1057,29 @@ def render_cards_reconquista(
     apur_mm_aaaa = f"{mes:02d}/{ano}"
 
     # Promessa Diaria (V3, >= 09/2026): Promessas = elegiveis do arquivo
-    # do banco no proprio mes, sem variacao vs periodo anterior. Sem
-    # import (ou com erro de leitura) o card mostra "—", nunca 0.
-    # Chave ausente => legado (FORA), caminho do export intocado.
+    # do banco no periodo, sem variacao vs periodo anterior. 09-10/2026
+    # contam pelo mes de dt_promessa; a partir de 11/2026, pela maciça
+    # vigente (periodo M mede a maciça M+1). Sem import, com erro de
+    # leitura ou gravado na regra antiga (REIMPORTAR) o card mostra "—",
+    # nunca 0. Chave ausente => legado (FORA), caminho do export intocado.
     promessa_status = totais.get("promessa_status", PROMESSA_FORA)
     em_promessa_v3 = promessa_status != PROMESSA_FORA
     promessa_sem_dado = promessa_status in (
-        PROMESSA_NAO_IMPORTADA, PROMESSA_ERRO,
+        PROMESSA_NAO_IMPORTADA, PROMESSA_ERRO, PROMESSA_REIMPORTAR,
     )
-    caption_prom = (
-        f"**Promessas** = promessas feitas em {apur_label} "
-        f"(Promessa Diária)"
-        if em_promessa_v3
-        else f"**Promessas** = fim de relacionamento em {ref_label}"
-    )
+    rotulo_macica = rotulo_promessa_macica(totais)
+    if not em_promessa_v3:
+        caption_prom = f"**Promessas** = fim de relacionamento em {ref_label}"
+    elif rotulo_macica:
+        caption_prom = (
+            f"**Promessas** = promessas da {rotulo_macica} "
+            f"(Promessa Diária)"
+        )
+    else:
+        caption_prom = (
+            f"**Promessas** = promessas feitas em {apur_label} "
+            f"(Promessa Diária)"
+        )
 
     st.markdown("---")
     st.markdown("### 🎯 Reconquista")
@@ -1057,6 +1117,10 @@ def render_cards_reconquista(
             f"Promessa Diária de {apur_mm_aaaa} ainda não importada — "
             f"sem Promessas até o upload no importador."
         )
+    elif promessa_status == PROMESSA_REIMPORTAR:
+        st.warning(texto_promessa_reimportar(
+            apur_mm_aaaa, totais.get("promessa_macica"),
+        ))
     elif promessa_status == PROMESSA_ERRO:
         st.error(
             f"Não foi possível carregar a Promessa Diária de "
@@ -1180,15 +1244,16 @@ def render_cards_reconquista(
             f'<strong>{taxa_potencial:.1f}%</strong> da base</span>'
         )
     if promessa_sem_dado:
+        motivo_prom = {
+            PROMESSA_NAO_IMPORTADA: "Promessa Diária não importada",
+            PROMESSA_REIMPORTAR: "Promessa Diária na regra antiga — reimportar",
+        }.get(promessa_status, "Falha ao carregar a Promessa Diária")
         card_prom = _card_contexto(
             "⏳ Promessas",
             "—",
-            (
-                "Promessa Diária não importada"
-                if promessa_status == PROMESSA_NAO_IMPORTADA
-                else "Falha ao carregar a Promessa Diária"
-            )
-            + f'<br><span style="color: var(--mg-text-subtle);">{apur_label}</span>',
+            motivo_prom
+            + f'<br><span style="color: var(--mg-text-subtle);">'
+            f'{rotulo_macica or apur_label}</span>',
         )
     elif em_promessa_v3:
         card_prom = _card_contexto(

@@ -143,10 +143,67 @@ class TestMarcarTrabalhado:
         assert por_ade.loc[3, "prometido_ref"] == "11/2026"
         assert not bool(por_ade.loc[2, "prometido"])
 
-    def test_promessa_anterior_a_foto_nao_marca(self):
-        prom = self._prom((1, 2026, 9))
+    def _prom_status(self, *linhas):
+        return pd.DataFrame(
+            linhas,
+            columns=["co_adesao", "ano", "mes", "status_cliente_atual"],
+        )
+
+    def test_promessa_de_m_menos_2_nao_marca(self):
+        """So M-1 tem a excecao; M-2 nunca marca, mesmo em PROMESSA."""
+        prom = self._prom_status((1, 2026, 8, "PROMESSA"))
         df = marcar_trabalhado(_carteira(), prom, self._liga())
         assert not df["prometido"].any()
+
+    def test_m_menos_1_em_promessa_marca_com_ref_de_m_menos_1(self):
+        prom = self._prom_status((1, 2026, 9, "PROMESSA"))
+        df = marcar_trabalhado(_carteira(), prom, self._liga())
+        por_ade = df.set_index("co_adesao")
+        assert bool(por_ade.loc[1, "prometido"])
+        assert por_ade.loc[1, "prometido_ref"] == "09/2026"
+        assert not bool(por_ade.loc[2, "prometido"])
+
+    def test_m_menos_1_em_fdr_e_promessa_marca(self):
+        prom = self._prom_status((1, 2026, 9, "FDR E PROMESSA"))
+        df = marcar_trabalhado(_carteira(), prom, self._liga())
+        assert bool(df.set_index("co_adesao").loc[1, "prometido"])
+
+    def test_m_menos_1_compara_sem_acento_e_caixa(self):
+        prom = self._prom_status((1, 2026, 9, "  fdr e promessa "))
+        df = marcar_trabalhado(_carteira(), prom, self._liga())
+        assert bool(df.set_index("co_adesao").loc[1, "prometido"])
+
+    def test_m_menos_1_que_virou_reconquista_nao_marca(self):
+        prom = self._prom_status(
+            (1, 2026, 9, "RECONQUISTA"), (3, 2026, 9, None),
+        )
+        df = marcar_trabalhado(_carteira(), prom, self._liga())
+        assert not df["prometido"].any()
+
+    def test_casou_em_m_menos_1_e_em_m_ref_e_o_mais_antigo(self):
+        prom = self._prom_status(
+            (1, 2026, 9, "PROMESSA"), (1, 2026, 10, "RECONQUISTA"),
+        )
+        df = marcar_trabalhado(_carteira(), prom, self._liga())
+        assert df.set_index("co_adesao").loc[1, "prometido_ref"] == (
+            "09/2026"
+        )
+
+    def test_m_menos_1_reconquista_e_m_seguinte_ref_e_o_de_m(self):
+        """Status de >= M nao importa; o de M-1 desqualifica so M-1."""
+        prom = self._prom_status(
+            (1, 2026, 9, "RECONQUISTA"), (1, 2026, 11, "RECONQUISTA"),
+        )
+        df = marcar_trabalhado(_carteira(), prom, self._liga())
+        assert df.set_index("co_adesao").loc[1, "prometido_ref"] == (
+            "11/2026"
+        )
+
+    def test_m_menos_1_sem_coluna_de_status_levanta(self):
+        """Sem o status nao da para julgar: nunca "nao prometido"."""
+        prom = self._prom((1, 2026, 9))
+        with pytest.raises(KeyError):
+            marcar_trabalhado(_carteira(), prom, self._liga())
 
     def test_promessa_nao_elegivel_tambem_marca(self):
         """Acao feita sobre o cliente, nao a conta do card."""
