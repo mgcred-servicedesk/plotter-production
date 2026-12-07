@@ -21,6 +21,7 @@ da respectiva ferramenta.
 | [rls.md](rls.md) | Ordem obrigatória de RLS, hierarquia dos 5 perfis |
 | [conventions.md](conventions.md) | Nomenclatura, formatters PT-BR, Width API, chart template, paleta |
 | [ui-components.md](ui-components.md) | streamlit-antd-components, `exibir_tabela`, tab renderer |
+| [monitoramento-performance.md](monitoramento-performance.md) | Roteiro de medição (banco, PostgREST, cliente, rerun), linha de base, sinais de alerta e otimizações pendentes |
 
 ### Orquestração e subagentes (coordenação)
 
