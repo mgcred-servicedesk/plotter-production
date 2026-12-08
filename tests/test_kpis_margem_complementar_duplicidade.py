@@ -900,26 +900,48 @@ class TestFalharAlto:
         df = _aberta([_r(None, "C1"), _r(None, "C2", "L2")])
         _chamar(nome, df)
 
+    # Desde 08/12/2026 a posicao nao e exibida: viva sem POSICAO_FILA nao
+    # derruba mais a pagina — so avisa no log e a posicao fica NA.
     @FUNCOES
-    def test_viva_sem_posicao_levanta(self, nome):
+    def test_viva_sem_posicao_avisa_e_nao_levanta(self, nome, caplog):
         df = _base_ok()
         df.loc[0, "POSICAO_FILA"] = pd.NA
-        with pytest.raises(ValueError, match="sem POSICAO_FILA"):
+        with caplog.at_level("WARNING"):
             _chamar(nome, df)
+        assert "sem POSICAO_FILA" in caplog.text
 
     @FUNCOES
-    def test_pago_sem_posicao_levanta(self, nome):
+    def test_pago_sem_posicao_avisa_e_nao_levanta(self, nome, caplog):
         df = _aberta([_r(1, status="PAGO", pos=None)])
-        with pytest.raises(ValueError, match="sem POSICAO_FILA"):
+        with caplog.at_level("WARNING"):
             _chamar(nome, df)
+        assert "sem POSICAO_FILA" in caplog.text
 
     @FUNCOES
-    def test_aberto_cancelado_no_fechamento_sem_posicao_levanta(self, nome):
-        # Viva NO BANCO (STATUS_MC): a posicao tem de existir mesmo que o
-        # fechamento a tenha cancelado.
+    def test_aberto_cancelado_no_fechamento_sem_posicao_avisa(
+        self, nome, caplog
+    ):
         df = _fechada([_r(1, "C1", pos=None)])
-        with pytest.raises(ValueError, match="sem POSICAO_FILA"):
+        with caplog.at_level("WARNING"):
             _chamar(nome, df, fechada=True)
+        assert "sem POSICAO_FILA" in caplog.text
+
+    def test_viva_sem_posicao_fica_na_e_numeros_iguais(self):
+        df = _base_ok()
+        ref = mc.totais_duplicidade(df, False)
+        df.loc[0, "POSICAO_FILA"] = pd.NA
+        assert mc.totais_duplicidade(df, False) == ref
+        lista = mc.lista_propostas_temporada(df, False)
+        num = df.loc[0, "NUM_PROPOSTA"]
+        assert pd.isna(
+            lista.set_index("NUM_PROPOSTA").loc[num, "POSICAO_FILA_EXIBIDA"]
+        )
+
+    @FUNCOES
+    def test_cancelada_sem_posicao_nao_avisa(self, nome, caplog):
+        with caplog.at_level("WARNING"):
+            _chamar(nome, _aberta([_r(1, status="CANCELADO")]))
+        assert "POSICAO_FILA" not in caplog.text
 
     @FUNCOES
     def test_cancelada_sem_posicao_e_valida(self, nome):

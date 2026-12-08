@@ -48,11 +48,13 @@ da janela da temporada -> `ValueError`. Nunca contar errado.
 Ver docs/agents/business-rules.md § "Margem Complementar (temporada)".
 """
 
+import logging
 from datetime import date
 from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
 
+logger = logging.getLogger(__name__)
 
 # ── Constantes ─────────────────────────────────────────────────────────
 
@@ -449,8 +451,11 @@ def _preparar_duplicidade(
 
     Levanta ValueError (nunca assume "sem duplicidade"): coluna da 161
     ausente, flag nula, disputa sem duplicidade, duplicidade sem chave de
-    cliente, proposta viva no banco sem posicao na fila, e `fechada`
-    incoerente com o fechamento aplicado ao frame.
+    cliente e `fechada` incoerente com o fechamento aplicado ao frame.
+
+    Proposta viva no banco sem `POSICAO_FILA` so gera aviso no log (desde
+    08/12/2026): a pagina nao exibe mais a posicao, entao ela nao pode
+    derrubar os numeros. A posicao fica NA nessa linha.
     """
     _exigir_final(df, nome)
     faltando = [c for c in (*COLS_DUPLICIDADE_161, COL_STATUS_MC)
@@ -486,9 +491,9 @@ def _preparar_duplicidade(
         )
     viva_banco = df[COL_STATUS_MC] != STATUS_CANCELADO
     if (viva_banco & posicao.isna()).any():
-        raise ValueError(
-            f"{nome}: {int((viva_banco & posicao.isna()).sum())} "
-            f"proposta(s) viva(s) no banco sem {COL_POSICAO_FILA}."
+        logger.warning(
+            "%s: %d proposta(s) viva(s) no banco sem %s — posicao fica NA.",
+            nome, int((viva_banco & posicao.isna()).sum()), COL_POSICAO_FILA,
         )
 
     st = df[COL_STATUS_FINAL]

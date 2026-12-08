@@ -12,7 +12,7 @@ O cálculo (funil, duplicidade, fechamento) já tem teste de KPI em
 - RLS/privacidade: o consultor só vê as linhas dele e NADA que identifique
   a outra digitação do cliente (ID, CONTRATO_ID, CHAVE_CLIENTE, nome/loja
   do outro consultor) aparece em lugar nenhum do que é renderizado;
-- posição na fila só em disputa ativa;
+- tom não afirmativo ("possível duplicidade") e sem posição na fila;
 - roteamento do ``app.py`` (ramo "Nenhum dado encontrado" -> resumo).
 
 Sem rede: o loader ``carregar_margem_complementar_temporada`` é trocado
@@ -438,7 +438,7 @@ class TestResumoMargemComplementar:
         m = _metricas(at)
         assert "Conversão final" in m and "Pagos" in m
         assert "Abertos aguardando" not in m
-        assert m["Em disputa ativa"] == "—"
+        assert m["Possível disputa"] == "—"
 
 
 # ══════════════════════════════════════════════════════
@@ -534,29 +534,22 @@ class TestPaginaTemporadaFechada:
         at.button_group(key="mc_temporada").set_value(2026).run()
         assert not at.exception and not at.error
         texto = _texto_total(at)
-        assert _metricas(at)["Em disputa ativa"] == "—"
+        assert _metricas(at)["Possível disputa"] == "—"
         assert "Previsão de pagamentos" not in texto
         assert "Pagamentos esperados na temporada" not in _metricas(at)
-        # quebras: sem a coluna "Abertas em disputa" (sem fila)
-        quebras = [t for t in _tabelas(at) if "Em duplicidade" in t.columns]
+        # quebras: sem a coluna "Possível disputa" (temporada encerrada)
+        quebras = [
+            t for t in _tabelas(at) if "Possível duplicidade" in t.columns
+        ]
         assert quebras
-        assert all("Abertas em disputa" not in t.columns for t in quebras)
-
-    def test_fechada_nao_exibe_posicao_na_fila(self, instalar):
-        instalar(_dados())
-        at = _pagina()
-        at.run()
-        at.button_group(key="mc_temporada").set_value(2026).run()
-        _sem_toggle_dup(at)
-        lista = _lista_propostas(at)
-        assert set(lista["Fila (posição indicativa)"]) == {"—"}
+        assert all("Possível disputa" not in t.columns for t in quebras)
 
     def test_aberta_mostra_previsao_e_disputa(self, instalar):
         instalar(_dados())
         at = _pagina()
         at.run()
         assert "Previsão de pagamentos" in _texto_total(at)
-        assert _metricas(at)["Em disputa ativa"] == "2 propostas abertas"
+        assert _metricas(at)["Possível disputa"] == "2 propostas abertas"
 
 
 @pytest.mark.unit
@@ -662,7 +655,7 @@ class TestRlsPrivacidadeConsultor:
         at.run()
         # toggle default = só duplicidade (ANA-1 e ANA-2)
         lista = _lista_propostas(at)
-        col = "⚠ Cliente com outra digitação de MC"
+        col = "⚠ Possível duplicidade"
         assert col in lista.columns
         assert sorted(lista["Nº proposta"]) == ["ANA-1", "ANA-2"]
         assert set(lista[col]) == {"sim"}
@@ -691,42 +684,74 @@ class TestRlsPrivacidadeConsultor:
 
 
 # ══════════════════════════════════════════════════════
-# 6. Posição na fila: só em disputa ativa (regra A)
+# 6. Tom não afirmativo e sem posição na fila (decisão 08/12/2026)
 # ══════════════════════════════════════════════════════
 
-@pytest.mark.unit
-class TestPosicaoNaFila:
-    COL = "Fila (posição indicativa)"
+# Frases que afirmavam duplicidade/disputa/fila como fato. O casamento é
+# pelo nome (sem CPF): a página só pode falar em possibilidade.
+_AFIRMACOES_PROIBIDAS = (
+    "Em duplicidade",
+    "Clientes em duplicidade",
+    "disputa ativa",
+    "Abertas em disputa",
+    "competem",
+    "Fila (posição",
+    "posição indicativa",
+)
 
-    def _posicoes(self, instalar, usuario=ANA):
+
+@pytest.mark.unit
+class TestTomNaoAfirmativo:
+    @pytest.mark.parametrize("usuario", [ANA, ADMIN])
+    @pytest.mark.parametrize("ano", [2027, 2026])
+    def test_lista_sem_coluna_de_posicao(self, instalar, usuario, ano):
         instalar(_dados())
         at = _pagina(usuario)
         at.run()
+        at.button_group(key="mc_temporada").set_value(ano).run()
         _sem_toggle_dup(at)
         lista = _lista_propostas(at)
-        assert self.COL in lista.columns
-        return dict(zip(lista["Nº proposta"], lista[self.COL]))
+        assert not any("fila" in c.lower() or "posi" in c.lower()
+                       for c in lista.columns)
+        # nenhuma célula "1º"/"2º" (formato da antiga coluna)
+        valores = lista.astype(str).to_numpy().ravel()
+        assert not any(v.endswith("º") for v in valores)
 
-    def test_posicao_so_na_proposta_em_disputa_ativa(self, instalar):
-        pos = self._posicoes(instalar)
-        assert pos["ANA-1"] == "1º"
+    @pytest.mark.parametrize("usuario", [ANA, ADMIN])
+    @pytest.mark.parametrize("ano", [2027, 2026])
+    def test_pagina_fala_em_possibilidade(self, instalar, usuario, ano):
+        instalar(_dados())
+        at = _pagina(usuario)
+        at.run()
+        at.button_group(key="mc_temporada").set_value(ano).run()
+        texto = _texto_total(at)
+        for frase in _AFIRMACOES_PROIBIDAS:
+            assert frase not in texto, frase
+        assert "Possível duplicidade" in texto
+        assert mc._RESSALVA_DUP in texto
 
-    def test_duplicada_sem_disputa_nao_mostra_posicao(self, instalar):
-        # ANA-2: cliente duplicado, mas a outra proposta está cancelada
-        pos = self._posicoes(instalar)
-        assert pos["ANA-2"] == "—"
+    def test_resumo_fala_em_possibilidade(self, instalar):
+        instalar(_dados())
+        at = _novo(_app_resumo, ADMIN)
+        at.run()
+        assert not at.exception and not at.error
+        texto = _texto_total(at)
+        for frase in _AFIRMACOES_PROIBIDAS:
+            assert frase not in texto, frase
+        m = _metricas(at)
+        assert "Possível duplicidade" in m and "Possível disputa" in m
+        assert mc._RESSALVA_DUP in texto
 
-    def test_solo_cancelada_e_paga_nao_mostram_posicao(self, instalar):
-        pos = self._posicoes(instalar)
-        assert pos["ANA-3"] == "—"   # aberta solo (banco tem posição 1)
-        assert pos["ANA-4"] == "—"   # cancelada
-        assert pos["ANA-5"] == "—"   # paga solo (banco tem posição 1)
-
-    def test_admin_ve_a_fila_das_duas_pontas_da_disputa(self, instalar):
-        pos = self._posicoes(instalar, ADMIN)
-        assert pos["ANA-1"] == "1º"
-        assert pos["OUT-SENT-1"] == "2º"
-        assert pos["OUT-SENT-3"] == "—"
+    def test_ressalva_aparece_sem_destaque(self, instalar):
+        """Lista com possível duplicidade mas sem disputa (temporada
+        fechada): sem linha destacada, a ressalva ainda aparece."""
+        instalar(_dados())
+        at = _pagina(ANA)
+        at.run()
+        at.button_group(key="mc_temporada").set_value(2026).run()
+        captions = [c.value for c in at.caption]
+        assert not any("Linhas destacadas" in c for c in captions)
+        assert mc._RESSALVA_DUP in captions
 
 
 # ══════════════════════════════════════════════════════

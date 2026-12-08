@@ -864,11 +864,20 @@ flag aponta, de propósito, digitação **fora** do recorte:
 
 Regras do app (`kpis/margem_complementar.py`):
 
-- **Decisão A — fila só em disputa:** a posição só é **exibida** para
-  proposta **viva em disputa ativa**, rotulada **"indicativa"**
-  (`FILA_SO_EM_DISPUTA = True`; trocar para `False` exibe a posição de toda
-  proposta viva). Entre propostas do **mesmo** consultor a ordem não decide
-  nada (ver multi-benefício abaixo).
+- **Decisão A — fila só em disputa:** o KPI só preenche
+  `POSICAO_FILA_EXIBIDA` para proposta **viva em disputa ativa**
+  (`FILA_SO_EM_DISPUTA = True`; trocar para `False` preenche toda proposta
+  viva). Entre propostas do **mesmo** consultor a ordem não decide nada (ver
+  multi-benefício abaixo). **Desde 08/12/2026 a página não exibe a posição**
+  (nem na tabela nem no CSV): aproximada e lida como afirmação.
+- **Tom não afirmativo na UI (08/12/2026):** como o casamento é por nome
+  (limitações abaixo), a página fala em **"possível duplicidade"** e
+  **"possível disputa"**, com a ressalva `_RESSALVA_DUP` (homônimos /
+  multi-benefício; sinal para conferência, não confirmação). Rótulos:
+  cards "Clientes com possível duplicidade" / "Possível disputa"; colunas das
+  quebras "Possível duplicidade" / "Possível disputa"; coluna da lista
+  "⚠ Possível duplicidade"; toggle "Só possíveis duplicidades". Nomes de
+  colunas/funções do KPI (`DUPLICIDADE_CLIENTE`, `DISPUTA_ATIVA`…) não mudam.
 - **Viva = `STATUS_FINAL` ≠ `CANCELADO`** (não o status observado): o ABERTO
   que o fechamento da temporada cancelou sai da fila.
 - **Temporada fechada** (`fechada=True`, após 30/abr): não há mais fila —
@@ -891,9 +900,11 @@ Regras do app (`kpis/margem_complementar.py`):
   **proposta** (viva **e** cliente em disputa). Ordem: disputa ativa,
   duplicidade, `DATA_CADASTRO` desc, `NUM_PROPOSTA` — **nunca** agrupada por
   cliente (numa visão de gerente, agrupar revelaria qual é a outra digitação).
-- **Falhar alto:** coluna da 161 ausente, flag nula, disputa sem duplicidade,
-  duplicidade sem `CHAVE_CLIENTE` ou proposta viva no banco sem posição →
-  `ValueError` (nunca assumir "sem duplicidade").
+- **Falhar alto:** coluna da 161 ausente, flag nula, disputa sem duplicidade
+  ou duplicidade sem `CHAVE_CLIENTE` → `ValueError` (nunca assumir "sem
+  duplicidade"). Proposta viva no banco sem posição **só avisa no log**
+  (desde 08/12/2026; a posição não é exibida, então não derruba a página) e
+  fica `NA`.
 
 **Privacidade:** a flag diz que existe outra digitação, nunca de quem. O nome
 do cliente não sai do banco; `CHAVE_CLIENTE` (e `ID`/`CONTRATO_ID`) **nunca**

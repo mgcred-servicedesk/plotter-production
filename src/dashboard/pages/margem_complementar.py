@@ -28,6 +28,12 @@ tudo e calculado ANTES de renderizar, nunca numeros parciais.
 Privacidade da duplicidade: a pagina diz que o cliente tem outra
 digitacao de MC, nunca de quem. ``CHAVE_CLIENTE``/``ID``/``CONTRATO_ID``
 nao aparecem e a lista de propostas nunca e agrupada por cliente.
+
+Tom nao afirmativo (08/12/2026): o casamento e pelo NOME do cliente (sem
+CPF/beneficio na base), entao homonimos e multi-beneficio geram falso
+positivo. Os textos falam em "possivel duplicidade"/"possivel disputa" —
+sinal para conferencia, nunca afirmacao. A posicao na fila deixou de ser
+exibida (era aproximada e lia como verdade).
 """
 
 import logging
@@ -48,7 +54,6 @@ from src.dashboard.formatters import (
 from src.dashboard.kpis.margem_complementar import (
     COL_DISPUTA,
     COL_DUPLICIDADE,
-    COL_POSICAO_EXIBIDA,
     COL_STATUS_FINAL,
     COLS_QUEBRA_DUPLICIDADE,
     NAO_IDENTIFICADO,
@@ -112,6 +117,11 @@ _MSG_DADO_INCONSISTENTE_MC = (
 )
 _ROTULO_SUPERVISOR = " (Supervisor)"
 _ROTULO_BOTAO_ABRIR = "Abrir acompanhamento da Margem Complementar"
+# Casamento pelo nome (sem CPF): o que a pagina mostra e indicio, nao fato.
+_RESSALVA_DUP = (
+    "Casamento pelo nome do cliente: homônimos ou mais de um benefício "
+    "podem explicar. Sinal para conferência, não confirmação."
+)
 
 # Metricas do funil -> cabecalho da tabela (mesma ordem de exibicao).
 _COLUNAS_FUNIL_MC = {
@@ -130,8 +140,8 @@ _COLUNAS_FUNIL_MC = {
 }
 # Duplicidade nas quebras por loja/consultor (`quebra_duplicidade`).
 _COLUNAS_DUP_MC = {
-    "propostas_dup_qtd": "Em duplicidade",
-    "abertas_disputa_qtd": "Abertas em disputa",
+    "propostas_dup_qtd": "Possível duplicidade",
+    "abertas_disputa_qtd": "Possível disputa",
 }
 _QTD_FUNIL_MC = [
     "Digitados", "Pagos", "Canc. líquidos", "Redigitados",
@@ -143,10 +153,9 @@ _MOEDA_FUNIL_MC = [
 _PERC_FUNIL_MC = ["Conversão %", "Conversão R$ %"]
 
 # Lista de propostas: coluna do KPI -> cabecalho exibido.
-_COL_ALERTA_DUP = "⚠ Cliente com outra digitação de MC"
-# "Posição" (maiusculo) e palavra-chave numerica de `exibir_tabela` e
-# quebraria o texto "1º"/"—"; por isso o cabecalho comeca em "Fila".
-_COL_POSICAO = "Fila (posição indicativa)"
+# Sem coluna de posicao na fila (decisao 08/12/2026): a ordem e
+# aproximada (sem hora, casamento por nome) e lia como afirmacao.
+_COL_ALERTA_DUP = "⚠ Possível duplicidade"
 _COLUNAS_LISTA = {
     "DATA_CADASTRO": "Data",
     "NUM_PROPOSTA": "Nº proposta",
@@ -155,7 +164,6 @@ _COLUNAS_LISTA = {
     "VALOR": "Valor",
     COL_STATUS_FINAL: "Status",
     COL_DUPLICIDADE: _COL_ALERTA_DUP,
-    COL_POSICAO_EXIBIDA: _COL_POSICAO,
 }
 _ROTULO_STATUS = {
     STATUS_PAGO: "Pago",
@@ -483,22 +491,26 @@ def render_resumo_margem_complementar(hoje: Optional[date] = None) -> None:
                 )
     with c3:
         st.metric(
-            "Clientes em duplicidade",
-            formatar_numero(dup["clientes_dup"]),
-            help="Cliente com MC digitada por outro consultor ou loja.",
+            "Possível duplicidade",
+            f"{formatar_numero(dup['clientes_dup'])} clientes",
+            help=(
+                "Cliente que também aparece com MC digitada por outro "
+                "consultor ou loja. " + _RESSALVA_DUP
+            ),
         )
         st.caption(f"{formatar_numero(dup['propostas_dup'])} propostas")
     with c4:
         if dados["fechada"]:
-            st.metric("Em disputa ativa", "—")
-            st.caption("Temporada encerrada: sem fila")
+            st.metric("Possível disputa", "—")
+            st.caption("Temporada encerrada")
         else:
             st.metric(
-                "Em disputa ativa",
+                "Possível disputa",
                 f"{formatar_numero(dup['abertas_disputa'])} abertas",
                 help=(
-                    "Propostas abertas de clientes com outra proposta viva "
-                    "em outro consultor ou loja."
+                    "Propostas abertas de clientes que também aparecem com "
+                    "proposta viva em outro consultor ou loja. "
+                    + _RESSALVA_DUP
                 ),
             )
             st.caption(
@@ -709,7 +721,7 @@ def _render_visao_geral(dados: Dict, ano: int, erro_anterior: bool) -> None:
     _render_cards_mc(dados["totais"], dados["fechada"], ano)
 
     divisor(
-        label="Duplicidade entre consultores/lojas",
+        label="Possível duplicidade entre consultores/lojas",
         icon="group",
         color="gray",
     )
@@ -795,15 +807,16 @@ def _render_cards_mc(tot: Dict, fechada: bool, ano_macica: int) -> None:
 
 
 def _render_cards_duplicidade(dup: Dict, fechada: bool) -> None:
-    """Clientes em duplicidade e, com a temporada aberta, disputa ativa."""
+    """Possivel duplicidade e, com a temporada aberta, possivel disputa."""
     c1, c2 = st.columns(2)
     with c1:
         st.metric(
-            "Clientes em duplicidade",
+            "Clientes com possível duplicidade",
             formatar_numero(dup["clientes_dup"]),
             help=(
-                "Clientes com MC digitada por 2 ou mais consultores ou "
-                "lojas na temporada, contando todas as situações."
+                "Clientes que aparecem com MC digitada por 2 ou mais "
+                "consultores ou lojas na temporada, em qualquer situação. "
+                + _RESSALVA_DUP
             ),
         )
         st.caption(
@@ -812,16 +825,16 @@ def _render_cards_duplicidade(dup: Dict, fechada: bool) -> None:
         )
     with c2:
         if fechada:
-            st.metric("Em disputa ativa", "—")
-            st.caption("Temporada encerrada: não há mais fila.")
+            st.metric("Possível disputa", "—")
+            st.caption("Temporada encerrada.")
         else:
             st.metric(
-                "Em disputa ativa",
+                "Possível disputa",
                 f"{formatar_numero(dup['abertas_disputa'])} propostas abertas",
                 help=(
-                    "Propostas abertas de clientes que têm outra proposta "
-                    "viva em outro consultor ou loja — competem agora na "
-                    "fila."
+                    "Propostas abertas de clientes que também aparecem com "
+                    "proposta viva em outro consultor ou loja — podem estar "
+                    "concorrendo pela mesma margem. " + _RESSALVA_DUP
                 ),
             )
             st.caption(
@@ -1085,12 +1098,14 @@ def _render_quebras_mc(dados: Dict, df_sup: Optional[pd.DataFrame]) -> None:
     )
 
     st.caption(
-        "Em duplicidade = propostas de clientes com MC digitada por outro "
-        "consultor ou loja (todas as situações)."
+        "Possível duplicidade = propostas de clientes que também aparecem "
+        "com MC digitada por outro consultor ou loja (qualquer situação)."
         + (
             "" if fechada else
-            " Abertas em disputa = abertas que competem agora na fila."
+            " Possível disputa = abertas cujo cliente também aparece com "
+            "proposta viva em outro consultor ou loja."
         )
+        + " " + _RESSALVA_DUP
     )
     aba_loja, aba_cons = st.tabs(["Por Loja", "Por Consultor"])
     with aba_loja:
@@ -1117,7 +1132,7 @@ def _render_quebras_mc(dados: Dict, df_sup: Optional[pd.DataFrame]) -> None:
 
 
 def _tabela_propostas(lista: pd.DataFrame) -> pd.DataFrame:
-    """Lista do KPI -> colunas de exibicao (rotulos, sim/—, 1º/2º/—)."""
+    """Lista do KPI -> colunas de exibicao (rotulos, sim/—)."""
     out = lista[list(_COLUNAS_LISTA)].copy()
     out["CONSULTOR"] = out["CONSULTOR"].astype(str).map(_rotulo_vazio)
     out[COL_STATUS_FINAL] = out[COL_STATUS_FINAL].map(
@@ -1126,9 +1141,6 @@ def _tabela_propostas(lista: pd.DataFrame) -> pd.DataFrame:
     out[COL_DUPLICIDADE] = out[COL_DUPLICIDADE].map(
         lambda d: "sim" if d else "—"
     )
-    out[COL_POSICAO_EXIBIDA] = out[COL_POSICAO_EXIBIDA].map(
-        lambda p: "—" if pd.isna(p) else f"{int(p)}º"
-    )
     return out.rename(columns=_COLUNAS_LISTA)
 
 
@@ -1136,7 +1148,7 @@ def _render_propostas_mc(dados: Dict) -> None:
     """Propostas da temporada; nunca agrupadas por cliente."""
     tem_dup = dados["duplicidade"]["propostas_dup"] > 0
     so_dup = st.toggle(
-        "Só clientes em duplicidade",
+        "Só possíveis duplicidades",
         value=tem_dup,
         disabled=not tem_dup,
         key=_KEY_SO_DUP,
@@ -1155,9 +1167,12 @@ def _render_propostas_mc(dados: Dict) -> None:
     tabela = _tabela_propostas(lista)
     if destaque.any():
         st.caption(
-            "Linhas destacadas: proposta viva cujo cliente tem outra "
-            "proposta viva em outro consultor ou loja (disputa ativa)."
+            "Linhas destacadas: proposta viva cujo cliente também aparece "
+            "com proposta viva em outro consultor ou loja (possível "
+            "disputa). " + _RESSALVA_DUP
         )
+    elif lista[COL_DUPLICIDADE].any():
+        st.caption(_RESSALVA_DUP)
     exibir_tabela(
         tabela,
         colunas_moeda=["Valor"],
