@@ -375,6 +375,39 @@ def mascaras_aceleradores(df: pd.DataFrame) -> Dict[str, pd.Series]:
     }
 
 
+# Margem Complementar (MC): consignado BMG sazonal, identificado SO pelo
+# subtipo do produto — sem data de corte (ver docs/agents/business-rules.md
+# § "Margem Complementar (temporada)"). Valor JA normalizado.
+SUBTIPO_MARGEM_COMPLEMENTAR = "MARGEM COMPLEMENTAR"
+
+# Flag booleana equivalente, para frames agregados que nao trazem SUBTIPO
+# (a RPC de digitacao detalhada passa a devolve-la na migration 159).
+COL_FLAG_MARGEM_COMPLEMENTAR = "eh_margem_complementar"
+
+
+def mascara_margem_complementar(df: pd.DataFrame) -> pd.Series:
+    """Mascara booleana das linhas de Margem Complementar.
+
+    Fonte unica do criterio — consumida pelos KPIs de Em Analise,
+    Cancelados e assertividade (aqui) e por ``separar_margem_complementar``
+    (``kpis/produtos.py``). Linha e MC quando ``SUBTIPO`` normalizado
+    (strip + upper) == ``MARGEM COMPLEMENTAR`` **ou** a flag
+    ``eh_margem_complementar`` e verdadeira; com as duas colunas, vale o
+    OU. Sem nenhuma das duas, mascara toda falsa — coerente com "criterio
+    sem coluna zera a contagem" (nunca infla).
+    """
+    mask = pd.Series(False, index=df.index)
+    if "SUBTIPO" in df.columns:
+        mask = mask | (
+            df["SUBTIPO"].astype(str).str.strip().str.upper()
+            == SUBTIPO_MARGEM_COMPLEMENTAR
+        )
+    if COL_FLAG_MARGEM_COMPLEMENTAR in df.columns:
+        flag = df[COL_FLAG_MARGEM_COMPLEMENTAR].fillna(False).astype(bool)
+        mask = mask | flag
+    return mask
+
+
 def contar_consultores(
     df: pd.DataFrame,
     df_sup: Optional[pd.DataFrame],
@@ -530,7 +563,15 @@ def calcular_kpis_analise(
     df: pd.DataFrame,
     du_decorridos: int,
 ) -> Dict:
-    """Calcula KPIs relacionados a contratos em analise."""
+    """Calcula KPIs relacionados a contratos em analise.
+
+    ``valor_analise_mc`` / ``qtd_analise_mc`` sao a parcela de Margem
+    Complementar (:func:`mascara_margem_complementar`) **dentro** de
+    ``valor_analise`` / ``qtd_analise`` — o "dos quais MC". A MC continua
+    no total e em todas as demais chaves; o pipeline segue com a janela
+    de 30 dias, entao a parcela encolhe a partir de ~12/12 mesmo com a
+    temporada cheia (ver business-rules.md § "Margem Complementar").
+    """
     if df_analise.empty:
         return {
             "valor_analise": 0,
@@ -538,10 +579,15 @@ def calcular_kpis_analise(
             "ticket_medio_analise": 0,
             "media_diaria_analise": 0,
             "variacao_analise": 0,
+            "valor_analise_mc": 0,
+            "qtd_analise_mc": 0,
         }
 
     valor_analise = df_analise["VALOR"].sum()
     qtd_analise = len(df_analise)
+    df_analise_mc = df_analise[mascara_margem_complementar(df_analise)]
+    valor_analise_mc = df_analise_mc["VALOR"].sum()
+    qtd_analise_mc = len(df_analise_mc)
     ticket_medio_analise = (
         valor_analise / qtd_analise if qtd_analise > 0 else 0
     )
@@ -579,6 +625,8 @@ def calcular_kpis_analise(
         "ticket_medio_analise": ticket_medio_analise,
         "media_diaria_analise": media_diaria_analise,
         "variacao_analise": variacao_analise,
+        "valor_analise_mc": valor_analise_mc,
+        "qtd_analise_mc": qtd_analise_mc,
     }
 
 
@@ -615,6 +663,11 @@ def calcular_kpis_cancelados(
     Conta apenas os cancelados ``liquido`` (ver
     ``separar_cancelados_liquidos``); redigitadas e recuperadas
     saem do valor/qtd/churn e voltam como contexto no dict.
+
+    ``valor_cancelados_mc`` / ``qtd_cancelados_mc`` sao a parcela de
+    Margem Complementar **dentro** dos liquidos (mesma base de
+    ``valor_cancelados`` / ``qtd_cancelados``). Mostrada separada, sem
+    esconder: a MC continua no total e no ``indice_perda``.
     """
     if df_cancelados.empty:
         return {
@@ -624,6 +677,8 @@ def calcular_kpis_cancelados(
             "qtd_bruto": 0,
             "qtd_redigitadas": 0,
             "qtd_recuperadas": 0,
+            "valor_cancelados_mc": 0,
+            "qtd_cancelados_mc": 0,
         }
 
     qtd_bruto = len(df_cancelados)
@@ -633,6 +688,9 @@ def calcular_kpis_cancelados(
 
     valor_cancelados = df_liquidos["VALOR"].sum()
     qtd_cancelados = len(df_liquidos)
+    df_liquidos_mc = df_liquidos[mascara_margem_complementar(df_liquidos)]
+    valor_cancelados_mc = df_liquidos_mc["VALOR"].sum()
+    qtd_cancelados_mc = len(df_liquidos_mc)
 
     # Indice de perda (churn) = Cancelados liquidos /
     # (Pagos + Cancelados liquidos + Em Analise)
@@ -653,6 +711,8 @@ def calcular_kpis_cancelados(
         "qtd_bruto": qtd_bruto,
         "qtd_redigitadas": qtd_redigitadas,
         "qtd_recuperadas": qtd_recuperadas,
+        "valor_cancelados_mc": valor_cancelados_mc,
+        "qtd_cancelados_mc": qtd_cancelados_mc,
     }
 
 
@@ -674,7 +734,19 @@ def calcular_assertividade_consultores(
 
     Nota: as fontes (pagas/analise/cancelados) usam janelas de carga
     distintas, entao ``total_propostas`` e uma aproximacao do periodo.
+
+    Margem Complementar ("das quais MC"): ``por_consultor`` ganha
+    ``total_propostas_mc`` e ``redigitadas_mc`` (mesmas definicoes,
+    restritas a :func:`mascara_margem_complementar`), e o dict ganha
+    ``total_propostas_mc`` / ``total_redigitadas_mc`` org-level. Sao
+    **subconjunto** de ``total_propostas`` / ``redigitadas``: a formula
+    da assertividade nao muda e a MC continua contando nela.
     """
+    def _so_mc(frame: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
+        if frame is None or frame.empty:
+            return frame
+        return frame[mascara_margem_complementar(frame)]
+
     def _qtd_por_consultor(frame: Optional[pd.DataFrame]) -> pd.Series:
         if (
             frame is None
@@ -701,12 +773,19 @@ def calcular_assertividade_consultores(
             df_cancelados["CLASSIFICACAO"] == "redigitada"
         ]
         redig_c = _qtd_por_consultor(df_redig)
+        redig_mc_c = _qtd_por_consultor(_so_mc(df_redig))
     else:
         redig_c = pd.Series(dtype="int64")
+        redig_mc_c = pd.Series(dtype="int64")
 
     total_c = (
         pagos_c.add(analise_c, fill_value=0)
         .add(cancel_c, fill_value=0)
+    )
+    total_mc_c = (
+        _qtd_por_consultor(_so_mc(df))
+        .add(_qtd_por_consultor(_so_mc(df_analise)), fill_value=0)
+        .add(_qtd_por_consultor(_so_mc(df_cancelados)), fill_value=0)
     )
 
     vazio = pd.DataFrame(
@@ -715,6 +794,8 @@ def calcular_assertividade_consultores(
             "total_propostas",
             "redigitadas",
             "assertividade",
+            "total_propostas_mc",
+            "redigitadas_mc",
         ]
     )
     if total_c.empty:
@@ -723,6 +804,8 @@ def calcular_assertividade_consultores(
             "total_redigitadas": 0,
             "total_propostas": 0,
             "por_consultor": vazio,
+            "total_propostas_mc": 0,
+            "total_redigitadas_mc": 0,
         }
 
     por_consultor = pd.DataFrame(
@@ -737,6 +820,12 @@ def calcular_assertividade_consultores(
     por_consultor["assertividade"] = (
         1 - por_consultor["redigitadas"] / por_consultor["total_propostas"]
     ) * 100
+    por_consultor["total_propostas_mc"] = (
+        por_consultor["CONSULTOR"].map(total_mc_c).fillna(0).astype(int)
+    )
+    por_consultor["redigitadas_mc"] = (
+        por_consultor["CONSULTOR"].map(redig_mc_c).fillna(0).astype(int)
+    )
     por_consultor = por_consultor.sort_values(
         "assertividade"
     ).reset_index(drop=True)
@@ -754,6 +843,12 @@ def calcular_assertividade_consultores(
         "total_redigitadas": total_redigitadas,
         "total_propostas": total_propostas,
         "por_consultor": por_consultor,
+        "total_propostas_mc": (
+            int(total_mc_c.sum()) if not total_mc_c.empty else 0
+        ),
+        "total_redigitadas_mc": (
+            int(redig_mc_c.sum()) if not redig_mc_c.empty else 0
+        ),
     }
 
 

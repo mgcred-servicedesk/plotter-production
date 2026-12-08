@@ -2,6 +2,7 @@
 Configuração de fixtures para testes pytest.
 """
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -256,3 +257,59 @@ class ClienteFakePaginado:
             assert nome == self.tabela, f"tabela inesperada: {nome}"
         self.paginas += 1
         return QueryFakePaginada(self.linhas, self.chave)
+
+
+# ── Margem Complementar (temporada) — helpers compartilhados ──────────
+# Usados por test_kpis_margem_complementar_temporada.py e
+# test_kpis_margem_complementar_duplicidade.py (import explicito via
+# ``from tests.conftest import ...``, como ClienteFakePaginado).
+
+# Observacao de referencia (07/12/2026): temporada 2026/27 em curso
+# (Y=2027), 2025/26 fechada (Y=2026).
+MC_HOJE = date(2026, 12, 7)
+MC_Y_ATUAL = 2027
+
+
+def linhas_mc(
+    n=1,
+    cad="2026-11-15",
+    status="ABERTO",
+    valor=100.0,
+    redig=False,
+    pgto=None,
+    **extra,
+):
+    """``n`` linhas do contrato do loader da temporada MC (PRE-fechamento).
+
+    So as 15 colunas da migration 160; as 4 da 161 (duplicidade/fila)
+    entram por ``extra`` quando o teste precisa delas.
+    """
+    base = {
+        "ID": [f"id{i}" for i in range(n)],
+        "CONTRATO_ID": list(range(n)),
+        "NUM_PROPOSTA": [f"p{i}" for i in range(n)],
+        "DATA_CADASTRO": pd.to_datetime([cad] * n),
+        "LOJA": ["L1"] * n,
+        "REGIAO": ["NORTE"] * n,
+        "REGIAO_ATUAL": ["NORTE"] * n,
+        "CONSULTOR": ["C1"] * n,
+        "BANCO": ["BMG"] * n,
+        "TIPO OPER.": ["Margem Complementar"] * n,
+        "VALOR": [valor] * n,
+        "STATUS_MC": [status] * n,
+        "DATA_STATUS_BANCO": pd.to_datetime([None] * n),
+        "DATA_STATUS_PAGAMENTO": pd.to_datetime([pgto] * n),
+        "REDIGITADA_TEMPORADA": [redig] * n,
+    }
+    for k, v in extra.items():
+        base[k] = [v] * n if not isinstance(v, list) else v
+    return pd.DataFrame(base)
+
+
+def fechar_mc(df, y=MC_Y_ATUAL, hoje=MC_HOJE):
+    """``aplicar_fechamento_temporada`` com a observacao de referencia."""
+    from src.dashboard.kpis.margem_complementar import (
+        aplicar_fechamento_temporada,
+    )
+
+    return aplicar_fechamento_temporada(df, y, hoje)

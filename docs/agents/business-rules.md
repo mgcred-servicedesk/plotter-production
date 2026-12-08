@@ -569,6 +569,10 @@ via `obter_digitacao_diaria_detalhe` (≥ migration 132).
   `PRODUTO_DETALHADO` (Rankings, demais Analíticos, Cancelados) seguem
   somando Portabilidade em `CONSIGNADO` — assim como toda visão que
   compara com meta (`PRODUTOS_DASHBOARD`, ver [Metas](#metas)).
+- **Margem Complementar em coluna própria** (12/2026) — `MARGEM COMPL.`,
+  saindo de `CONSIGNADO` (`separar_margem_complementar`), neste quadro, na
+  Análise por Produto e em Cancelados por Produto. Ver
+  [Margem Complementar (temporada)](#margem-complementar-temporada).
 - **CLT e ANT. DE BENEF. não caem em OUTROS** — o ETL grava os dois sem
   categoria (ver migration 061); a RPC devolve `tipo_produto` **só** nas
   linhas sem categoria e o loader aplica `_preencher_categoria_fallback`,
@@ -671,6 +675,248 @@ exposta (só o flag e o valor saem do banco). As três colunas vêm da RPC
 `total_propostas = pagas + em análise + canceladas (bruto)`. Mede o retrabalho
 operacional (redigitação). Como as fontes têm janelas de carga distintas, o
 denominador é uma aproximação do período.
+
+Desde 12/2026 o resultado também traz o recorte "das quais MC"
+(`total_propostas_mc`, `redigitadas_mc` por consultor; `total_propostas_mc`,
+`total_redigitadas_mc` org-level) — subconjunto, **sem** mudar a fórmula. Ver
+[Margem Complementar (temporada)](#margem-complementar-temporada).
+
+## Margem Complementar (temporada)
+
+Consignado BMG sazonal (`categoria_codigo = CONSIG_BMG`, grupo `CONSIGNADO`).
+Digitado de outubro a janeiro, fica em análise aguardando o aumento de
+rendimento do cliente na maciça de jan→fev; paga em janeiro (pico 19–27) e
+fevereiro (02–18), com cauda até abril. Fora da temporada o subtipo não
+aparece na digitação.
+
+### Identificação
+
+- **Só pelo subtipo do produto**, sem data de corte: `SUBTIPO` normalizado
+  (strip + upper) = `MARGEM COMPLEMENTAR`, **ou** a flag booleana
+  `eh_margem_complementar` em frames agregados que não trazem `SUBTIPO`
+  (RPC de digitação detalhada, migration 159). Com as duas colunas, vale o
+  OU; sem nenhuma, nada é MC (critério sem coluna zera a contagem).
+- Fonte única: `mascara_margem_complementar`
+  ([`kpis/gerais.py`](../../src/dashboard/kpis/gerais.py)), constantes
+  `SUBTIPO_MARGEM_COMPLEMENTAR` e `COL_FLAG_MARGEM_COMPLEMENTAR`.
+- Na base (07/12/2026) os 45 produtos com esse subtipo são todos
+  `CONSIG_BMG / CONSIGNADO`.
+
+### Temporada
+
+| Aspecto | Regra |
+|---|---|
+| Janela | digitação de **01/out (Y−1) a 30/abr (Y)** |
+| Rótulo | `Temporada (Y−1)/YY` — ex.: digitação de 12/11/2026 → `Temporada 2026/27` |
+| Temporada fechada | após 30/abr (Y), toda MC da temporada **aberta e sem pagamento** conta como **CANCELADA** |
+
+A temporada 2026/27 começou em 12/11/2026. Retrato em 07/12/2026: 1.421
+digitados (R$ 2,75 mi), 0 pagos, 413 cancelados, 1.008 abertos (R$ 1,94 mi).
+
+**Base histórica — Temporada 2025/26:** 2.772 digitados, 925 pagos (33%),
+1.847 cancelados. Os cancelados **incluem 309** propostas que a origem deixou
+`EM ANALISE` sem nunca pagar — confirmado pelo usuário que são canceladas de
+fato (aplicação da regra de temporada fechada). Sem os 36 Seguro Prestamista
+(fora do bloco, ver abaixo): 2.736 digitados, 924 pagos (33,8%), 1.812
+cancelados (1.503 + 309).
+
+### Tratamento por tela (fase 1 — 12/2026)
+
+| Tela / cálculo | Tratamento |
+|---|---|
+| Pipeline "Em Análise" (card) | Mantém a janela de 30 dias (migration 046) e a MC **dentro** do total; aponta "dos quais MC": `valor_analise_mc` / `qtd_analise_mc` em `calcular_kpis_analise` |
+| Quadros **por produto** — Digitação do Último Dia, Análise por Produto, Cancelados por Produto | MC vira coluna própria `MARGEM COMPL.` (`ROTULO_MARGEM_COMPLEMENTAR`), saindo de `CONSIGNADO`, via `separar_margem_complementar` ([`kpis/produtos.py`](../../src/dashboard/kpis/produtos.py)) — irmã de `separar_portabilidade` |
+| Cancelados (card) e assertividade | MC mostrada **separada, sem esconder**: continua no total, no `indice_perda` e na fórmula da assertividade. Parcela sobre os **líquidos**: `valor_cancelados_mc` / `qtd_cancelados_mc` em `calcular_kpis_cancelados`; assertividade em [Assertividade dos consultores](#assertividade-dos-consultores) |
+| Metas, pontuação, MIX, rankings | **Nada muda.** MC paga segue contando normalmente na meta/pontuação de `CONSIGNADO`; toda visão que compara com meta mantém MC em `CONSIGNADO` |
+| Contador "Consignado (Novo/Refin)" e Distribuição de Produtos | Sem mudança: MC já fica fora do contador de quantidade (não é Novo nem Refin) e entra no R$ de `CONSIGNADO` — ver [CLT e Consignado](#clt-e-consignado-novorefin-pagos) |
+
+`separar_margem_complementar`:
+
+- Só move linhas cujo `PRODUTO_DETALHADO` é `CONSIGNADO` — nunca puxa linha de
+  outro grupo.
+- **Portabilidade tem precedência**: linha com `categoria_codigo =
+  PORTABILIDADE` fica `PORTABILIDADE` mesmo que seja MC; a ordem de chamada
+  das duas funções não muda o resultado. (Hoje nenhuma Portabilidade tem esse
+  subtipo.) Os KPIs "dos quais MC" usam a máscara pura (só subtipo) — num
+  contrato que fosse as duas coisas, ele contaria na parcela MC do card e na
+  coluna PORTABILIDADE do quadro.
+- `MARGEM COMPL.` não colide com nenhum valor de `PRODUTO_DETALHADO`
+  (`grupo_dashboard`, rótulos do PACK, `PORTABILIDADE`, tipos de produto em
+  maiúsculas de `rotular_produto_sem_grupo` — nenhum contém "MARGEM").
+
+> **"Dos quais MC" encolhe a partir de ~12/12 mesmo com a temporada cheia.**
+> O pipeline só olha os últimos 30 dias de digitação; a temporada começou em
+> 12/11, então a partir de ~12/12 as primeiras MCs (ainda abertas, aguardando
+> a maciça) saem da janela. É efeito da janela, não pagamento nem
+> cancelamento — a visão da temporada inteira é o bloco "Aguardando maciça"
+> (fase 2).
+
+### Bloco "Aguardando maciça" (fase 2)
+
+Regras de domínio em
+[`kpis/margem_complementar.py`](../../src/dashboard/kpis/margem_complementar.py)
+(funções puras; carga e recorte no loader, render na aba Em Análise).
+
+- **Posição/visibilidade (D/E) — revisto em 07/12/2026:** o bloco virou a
+  **página "Acompanhamento MC"** ([`pages/margem_complementar.py`](../../src/dashboard/pages/margem_complementar.py)),
+  aberta por botão (soft-rerun, sem query param), para **todos os perfis**
+  (chave `mc_acompanhamento` em `permissions.MATRIZ`), cada um no seu
+  recorte (`aplicar_rls` + filtros da sidebar + filtros próprios da página
+  Região → Loja → Consultor). **Não depende do mês global:** seletor de
+  temporada próprio; padrão = temporada vigente pela data de hoje (fora de
+  temporada, a última fechada). Entradas: resumo compacto + botão no fim da
+  aba Em Análise (todos os perfis) e "🔍 Margem Complementar" na fileira de
+  drill-down dos cards (quem a vê), só com MC no escopo. A aba não mantém
+  mais o bloco completo.
+- **Previsão (F):** em faixa, aplicando a curva de pagamento e a taxa de
+  conversão **da organização** aos abertos do escopo do usuário.
+- **Cancelado líquido no bloco (C):** cancelado MC com outra proposta MC
+  posterior do **mesmo cliente na mesma temporada** (qualquer status) **não**
+  conta como líquido. Vale **só no bloco**: a tela Cancelados geral e a
+  assertividade continuam com a regra de 7 dias
+  ([Cancelados — contenção de redigitação](#cancelados--contenção-de-redigitação)).
+  "Posterior" = ordem `(data_cadastro, cancelado antes de vivo, contrato_id)`
+  (decisão de 07/12/2026): entre dois cancelados do mesmo dia só o de menor
+  `contrato_id` sai do líquido — o último continua contando; um cancelado com
+  proposta viva (aberta/paga) do mesmo cliente no mesmo dia sai do líquido
+  mesmo que tenha `contrato_id` maior. Em 07/12/2026: 182 dos 413 cancelados
+  da temporada 2026/27. Calculado no banco (flag `redigitada_temporada` da
+  RPC `obter_margem_complementar_temporada`, migration 160) — o nome do
+  cliente não sai do banco.
+- **Seguro Prestamista fora do universo do bloco** (decisão de 07/12/2026):
+  produtos MC com `tipo_operacao = 'Seguro Prestamista'` (36 linhas em
+  10/2025) não entram na RPC da temporada.
+- **Status `LIQUIDADA`** (`sub_status_banco = 'Liquidada'` fora de seguro,
+  nem pago nem cancelado): a RPC o devolve à parte, porque o pipeline Em
+  Análise exclui essas linhas. Zero hoje; o app deve **falhar alto** se
+  aparecer, nunca contar como aberto.
+
+#### Fórmulas do bloco (`kpis/margem_complementar.py`)
+
+| Item | Regra |
+|---|---|
+| Temporada do período | `temporada_do_periodo(mes, ano)`: out–dez → ano+1; jan–abr → ano; mai–set → `None` (bloco não aparece) |
+| Fechamento | `aplicar_fechamento_temporada(df, Y, hoje)`: se `hoje > 30/04/Y`, `ABERTO` vira `CANCELADO` em `STATUS_FINAL` (`STATUS_MC` preservado; `CANCELADO_POR_FECHAMENTO` marca quem virou). **`hoje` é a data de observação, não o mês selecionado**: a RPC devolve o status de hoje (não há histórico), então selecionar 02/2026 em 12/2026 mostra os 309 abertos de 2025/26 já como cancelados. A migration 160 dizia "data de referência do período selecionado" — superado por esta decisão (07/12/2026) |
+| Falhar alto | `ValueError` para `STATUS_MC` fora de PAGO/CANCELADO/ABERTO (inclui `LIQUIDADA` e nulo), `REDIGITADA_TEMPORADA` nula, `DATA_CADASTRO` nula ou fora da janela da temporada, e `PAGO` sem `DATA_STATUS_PAGAMENTO` na temporada de referência da previsão |
+| Funil (por safra = mês de `DATA_CADASTRO`, e total) | digitados (qtd, R$); pagos (qtd, R$); cancelado líquido = `CANCELADO` final **e** `REDIGITADA_TEMPORADA = False` (qtd, R$); cancelado redigitado (qtd, contexto); abertos (qtd, R$). Invariante: digitados = pagos + canc. líquido + canc. redigitado + abertos. Conversão = pagos / digitados, por **proposta** (qtd e R$), indefinida (NaN/`None`) sem base, nunca 0% |
+| Recorte loja/consultor | `quebra_temporada(df, niveis)`: mesmas métricas; não exclui ninguém (supervisor etc.) — o recorte é decisão de quem chama |
+| Comparativo | `comparativo_temporadas`: (a) conversão **final** da anterior (fechada), total e por safra; (b) digitação acumulada até a **mesma data** — `corte = min(hoje, 30/04/Y)` ↔ mesma data um ano antes (07/12/2026 ↔ 07/12/2025; 29/02 → 28/02), qtd e R$, total e por mês de safra |
+
+**Limitação do comparativo:** o status da temporada anterior **naquela mesma
+data** não é reconstruível — o banco só guarda o status atual (não há
+histórico). Por isso o comparativo "até a mesma data" é só de digitação; a
+conversão da anterior é sempre a final.
+
+**Previsão (`prever_pagamentos`) — faixa, nunca número exato.** Base = temporada
+anterior da **organização inteira** (frame sem recorte, pós-fechamento; só
+agregados saem dela), aplicada aos digitados do **escopo** do usuário:
+
+```
+c_s        = conversão final da safra de MESMO MÊS na anterior, se ela teve
+             >= 100 digitados (VOLUME_MINIMO_SAFRA); senão a conversão total
+             da anterior (safra sem par ou de volume ínfimo — out/2025: 46
+             digitados, 2%)
+c_min/max  = mín/máx de c_s entre as safras relevantes (>= 100 digitados)
+esperado   = Σ_safra d_s × c_s   (central)  ·  Σ d_s × c_min .. Σ d_s × c_max
+             (garantido mín <= central <= máx)
+restante   = clamp(esperado − pagos_atuais, 0, abertos_atuais)
+final      = pagos_atuais + restante
+```
+
+(o mesmo em R$, com somas de `VALOR` e conversões em valor). A UI mostra a
+faixa mín–máx; o central serve para ordenar/testar, não para exibir sozinho.
+`None` ("sem base", nunca zero) quando a anterior está vazia ou tem menos de 2
+safras relevantes (com uma só, mín = máx). O restante se distribui por mês de
+pagamento (até dez · jan · fev · mar–abr · mai em diante) pela curva dos
+pagos da anterior **com `DATA_STATUS_PAGAMENTO` posterior à mesma data um ano
+antes** — o que já passou do calendário não recebe previsão.
+
+Leitura estatística: com uma única temporada de base, a variação entre anos
+não é estimável; a faixa usa a dispersão entre safras da anterior como
+substituto. A previsão cobre só o que **já foi digitado** (safras futuras não
+entram) e assume que o escopo converte como a organização.
+
+Retrato (07/12/2026), organização: 2025/26 fechada → 2.736 digitados, 924
+pagos (33,8%; 31,9% em R$), 1.496 cancelados líquidos (1.231 + 265 abertos
+que o fechamento cancelou) e 316 redigitados; safras relevantes 11/2025
+(36,7%), 12/2025 (34,8%), 01/2026 (33,5%). 2026/27 → 1.421 digitados (11/2026:
+1.139; 12/2026: 282), 1.008 abertos, 231 cancelados líquidos, 182 redigitados;
+previsão ≈ 476–522 pagamentos (≈ R$ 0,87–0,96 mi), ~41% em jan e ~55% em fev.
+
+#### Duplicidade entre consultores/lojas e fila de averbação (07/12/2026)
+
+**Regra do banco:** para cada cliente, a proposta MC digitada **primeiro** tem
+o direito de averbar e pagar; se ela falhar, a próxima entra na fila. Quando o
+mesmo cliente é digitado por consultores e/ou lojas distintos, em regra só uma
+paga. O dashboard **aponta** a duplicidade — marca que o cliente tem outra
+digitação — **sem revelar qual é o outro consultor/loja**.
+
+Flags calculadas no banco (RPC `obter_margem_complementar_temporada`,
+migration 161) sobre a **organização inteira**; no recorte de um consultor a
+flag aponta, de propósito, digitação **fora** do recorte:
+
+| Coluna | Definição |
+|---|---|
+| `DUPLICIDADE_CLIENTE` | cliente com MC na temporada por **≥ 2 consultores distintos OU ≥ 2 lojas distintas**, contando **todas** as digitações, inclusive canceladas (decisão do usuário). Redigitação do mesmo consultor na mesma loja **não** é duplicidade (a Regra C já cobre) |
+| `DISPUTA_ATIVA` | idem, só entre as propostas **vivas** (status ≠ `CANCELADO`) — as que competem agora na fila. Subconjunto de `DUPLICIDADE_CLIENTE` |
+| `POSICAO_FILA` | posição da proposta entre as vivas do cliente na ordem `(data_cadastro, contrato_id)`; 1 = vez de averbar; `NA` se a proposta está cancelada (a seguinte sobe) |
+| `CHAVE_CLIENTE` | chave **opaca** (embaralhada, muda a cada chamada) só para contar clientes distintos; `NA` para nome vazio |
+
+Regras do app (`kpis/margem_complementar.py`):
+
+- **Decisão A — fila só em disputa:** a posição só é **exibida** para
+  proposta **viva em disputa ativa**, rotulada **"indicativa"**
+  (`FILA_SO_EM_DISPUTA = True`; trocar para `False` exibe a posição de toda
+  proposta viva). Entre propostas do **mesmo** consultor a ordem não decide
+  nada (ver multi-benefício abaixo).
+- **Viva = `STATUS_FINAL` ≠ `CANCELADO`** (não o status observado): o ABERTO
+  que o fechamento da temporada cancelou sai da fila.
+- **Temporada fechada** (`fechada=True`, após 30/abr): não há mais fila —
+  disputa ativa e posição **não** são exibidas (`None`/`NA`, nunca 0); a
+  duplicidade continua (histórico). `fechada` incoerente com o frame
+  (ABERTO com `fechada=True`, ou `CANCELADO_POR_FECHAMENTO` com
+  `fechada=False`) → `ValueError`.
+- `totais_duplicidade(df_final, fechada)`: `clientes_dup` (clientes distintos
+  com duplicidade no escopo), `propostas_dup` e `valor_propostas_dup` (todas
+  as propostas do escopo desses clientes, inclusive canceladas);
+  `abertas_disputa`/`valor_abertas_disputa` (`STATUS_FINAL = ABERTO` e
+  `DISPUTA_ATIVA`) e `clientes_disputa` (clientes distintos **dessas
+  abertas**) — os três `None` com a temporada fechada.
+- `quebra_duplicidade(df_final, niveis, fechada)`: `propostas_dup_qtd` e
+  `abertas_disputa_qtd` por loja/consultor, uma linha por grupo do frame
+  (inclusive zero) para a UI juntar a `quebra_temporada` pelos mesmos níveis.
+  `quebra_temporada`/`totais_funil`/`COLS_METRICAS` não mudam.
+- `lista_propostas_temporada(df_final, fechada, somente_duplicidade=False)`:
+  colunas `COLS_LISTA_PROPOSTAS`; na lista, `DISPUTA_ATIVA` é por
+  **proposta** (viva **e** cliente em disputa). Ordem: disputa ativa,
+  duplicidade, `DATA_CADASTRO` desc, `NUM_PROPOSTA` — **nunca** agrupada por
+  cliente (numa visão de gerente, agrupar revelaria qual é a outra digitação).
+- **Falhar alto:** coluna da 161 ausente, flag nula, disputa sem duplicidade,
+  duplicidade sem `CHAVE_CLIENTE` ou proposta viva no banco sem posição →
+  `ValueError` (nunca assumir "sem duplicidade").
+
+**Privacidade:** a flag diz que existe outra digitação, nunca de quem. O nome
+do cliente não sai do banco; `CHAVE_CLIENTE` (e `ID`/`CONTRATO_ID`) **nunca**
+aparece em tabela ou retorno destinado à tela.
+
+**Limitações:**
+
+- **Sem CPF** na base: o casamento é pelo nome normalizado (`cliente_norm`),
+  então **homônimos** podem gerar falsa duplicidade (risco aceito, como em
+  cancelados). Nome vazio nunca casa.
+- **Sem hora** da digitação: no mesmo dia a fila desempata por `contrato_id`
+  — a posição é **aproximada** (por isso "indicativa").
+- **Multi-benefício:** sem CPF/benefício na base, um cliente pode ter **mais
+  de uma MC paga legítima** (provável mais de um benefício). Em 2025/26, 34
+  pagas "fora da vez" eram do **mesmo** consultor — origem da decisão A.
+
+**Evidência (2025/26):** entre consultores/lojas distintos a regra do banco se
+confirma — 89 clientes em duplicidade: 49 nenhum pago, 32 um pago, 6 pagos por
+2 consultores/lojas.
+
+Retrato 2026/27 (07/12/2026), organização: 57 propostas de 22 clientes em
+duplicidade; 20 propostas **abertas** de 10 clientes em disputa ativa; 413
+propostas fora da fila (canceladas, `POSICAO_FILA` nula).
 
 ## Metas
 

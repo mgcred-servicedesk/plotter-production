@@ -10,7 +10,7 @@ Cores semânticas: Verde (>100%), Amarelo (60-99%), Vermelho (<60%)
 """
 
 import re
-from typing import Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence
 
 import pandas as pd
 import streamlit as st
@@ -20,6 +20,7 @@ from src.dashboard.formatters import (
     formatar_decimal,
     formatar_moeda,
     formatar_moeda_compacta,
+    formatar_numero,
     formatar_percentual,
 )
 from src.config.settings import PACK_LABEL_AGREGADO
@@ -102,6 +103,31 @@ def mensagem_regra_mix(regra: Dict) -> str:
         return f"Total do MIX batido — falta bater: {faltas}"
     batidos = ", ".join(_display_name_produto(p) for p in regra["batidos"])
     return f"Já bateu: {batidos} · Falta: {faltas}"
+
+
+# ── Margem Complementar (MC) — sub-indicador "dos quais MC" ──────────
+# Usado nos cards Em Analise / Cancelados (aqui e em ``ui/kpi_cards.py``),
+# na aba Em Analise, nas paginas de detalhe e na assertividade. So aparece
+# com qtd MC > 0: fora da temporada nada muda na tela. Regra em
+# business-rules.md § "Margem Complementar (temporada)".
+LEGENDA_MARGEM_COMPLEMENTAR = (
+    "**MC** = Margem Complementar, que aguarda a maciça jan→fev; "
+    "o pipeline mostra só os últimos 30 dias de digitação."
+)
+
+
+def texto_dos_quais_mc(qtd: int, valor: float) -> str:
+    """``dos quais MC: 1.008 · R&#36; 1,9M`` — parcela MC de um total.
+
+    Para HTML/markdown (cards, ``st.caption``): ``$`` vira ``&#36;``
+    porque dois valores em moeda na mesma linha de markdown viram LaTeX.
+    Sem virgula fora do valor — nao passa por ``_card_contexto``, mas
+    fica seguro se passar a passar.
+    """
+    return (
+        f"dos quais MC: {formatar_numero(qtd)} · "
+        f"{formatar_moeda_compacta(valor)}"
+    ).replace("$", "&#36;")
 
 
 def _card_contexto(
@@ -259,6 +285,7 @@ def render_kpis_contexto(
     kpis_cancel: Dict,
     medias: Dict,
     perfil: Optional[str] = None,
+    on_abrir_mc: Optional[Callable[[], None]] = None,
 ) -> None:
     """
     Renderiza KPIs de contexto em linha secundária.
@@ -278,11 +305,33 @@ def render_kpis_contexto(
         kpis_cancel: KPIs de cancelados
         medias: Médias DU
         perfil: Perfil efetivo do usuario logado.
+        on_abrir_mc: Abre a pagina "Acompanhamento MC". Quando passado
+            (``app.py`` so o passa se ha MC no escopo), a fileira de
+            drill-down ganha o botao "Margem Complementar". O estado da
+            pagina e do modulo dono (``pages/margem_complementar.py``).
     """
     valor_analise = kpis_analise.get("valor_analise", 0)
     qtd_analise = kpis_analise.get("qtd_analise", 0)
     valor_cancel = kpis_cancel.get("valor_cancelados", 0)
     indice_perda = kpis_cancel.get("indice_perda", 0)
+    # "Dos quais MC": parcela ja contida no total. `.get` com 0 porque o
+    # cache de pipeline de uma sessao viva pode ter o dict sem as chaves.
+    qtd_analise_mc = int(kpis_analise.get("qtd_analise_mc", 0) or 0)
+    valor_analise_mc = kpis_analise.get("valor_analise_mc", 0) or 0
+    qtd_cancel_mc = int(kpis_cancel.get("qtd_cancelados_mc", 0) or 0)
+    valor_cancel_mc = kpis_cancel.get("valor_cancelados_mc", 0) or 0
+    linha_analise_mc = (
+        f'<span style="font-size:12px;">'
+        f"{texto_dos_quais_mc(qtd_analise_mc, valor_analise_mc)}</span><br>"
+        if qtd_analise_mc > 0
+        else ""
+    )
+    linha_cancel_mc = (
+        f'<span style="font-size:12px;">'
+        f"{texto_dos_quais_mc(qtd_cancel_mc, valor_cancel_mc)}</span><br>"
+        if qtd_cancel_mc > 0
+        else ""
+    )
 
     # Médias por consultor (em valor)
     total_vendas = kpis.get("total_vendas", 0)
@@ -376,6 +425,7 @@ def render_kpis_contexto(
             <div class="mg-kpi-ctx-sub">
                 <span style="font-size:12px;">{formatar_moeda(valor_analise)}</span><br>
                 {qtd_analise:,} propostas<br>
+                {linha_analise_mc}
                 💡 Se converter 35%: <strong>+{_formatar_valor_moeda(potencial)}</strong>
             </div>
         </div>"""
@@ -386,6 +436,7 @@ def render_kpis_contexto(
             <div class="mg-kpi-ctx-valor">{_formatar_valor_moeda(valor_cancel)}</div>
             <div class="mg-kpi-ctx-sub">
                 <span style="font-size:12px;">{formatar_moeda(valor_cancel)}</span><br>
+                {linha_cancel_mc}
                 % Cancelamento:
                 <strong style="color: {cor_churn};">{formatar_percentual(indice_perda)}</strong>
                 {emoji_churn}<br>
@@ -441,6 +492,8 @@ def render_kpis_contexto(
         f"</div>",
         unsafe_allow_html=True,
     )
+    if qtd_analise_mc > 0 or qtd_cancel_mc > 0:
+        st.caption(LEGENDA_MARGEM_COMPLEMENTAR)
 
     # Navegacao para as paginas de detalhe via botao (soft-rerun).
     # NAO usar <a href>: ele recarrega a pagina inteira -> nova sessao
@@ -452,6 +505,8 @@ def render_kpis_contexto(
     # para esses perfis, como defesa em profundidade).
     if not pode_ver("cards_drilldown", perfil):
         return
+    if on_abrir_mc is not None:
+        botoes.append(("margem_complementar", "Margem Complementar"))
     _btn_cols = st.columns(len(botoes), gap="small")
     for _col, (_chave, _rotulo) in zip(_btn_cols, botoes):
         with _col:
@@ -460,7 +515,12 @@ def render_kpis_contexto(
                 key=f"mgbtn_{_chave}",
                 width="stretch",
             ):
-                st.session_state["card_page"] = _chave
+                # Margem Complementar nao e card_page: pagina propria,
+                # com permissao propria (`mc_acompanhamento`).
+                if _chave == "margem_complementar":
+                    on_abrir_mc()
+                else:
+                    st.session_state["card_page"] = _chave
                 st.rerun()
 
 
@@ -1767,9 +1827,13 @@ def render_kpis_reforma(
     mes: Optional[int] = None,
     ano: Optional[int] = None,
     prestamista: Optional[Dict] = None,
+    on_abrir_mc: Optional[Callable[[], None]] = None,
 ) -> None:
     """
     Renderiza o novo bloco de KPIs reformulado.
+
+    ``on_abrir_mc``: repassado a ``render_kpis_contexto`` (botao
+    "Margem Complementar" na fileira de drill-down).
 
     Ordem:
     1. 3 KPIs principais (dominantes)
@@ -1791,7 +1855,8 @@ def render_kpis_reforma(
 
     # 2. KPIs de Contexto
     render_kpis_contexto(
-        kpis, kpis_analise, kpis_cancel, medias, perfil=perfil
+        kpis, kpis_analise, kpis_cancel, medias, perfil=perfil,
+        on_abrir_mc=on_abrir_mc,
     )
 
     # 3. Cards por produto MIX

@@ -1,6 +1,14 @@
 """
 Aba Em Analise: detalhamento do pipeline de contratos em analise.
+
+No fim da aba, um resumo compacto da Margem Complementar da temporada
+vigente (pela data de hoje, fora da janela de 30 dias do pipeline) abre
+a pagina dedicada "Acompanhamento MC" (``pages/margem_complementar.py``).
+Regras em ``kpis/margem_complementar.py`` e em docs/agents/business-rules.md
+§ "Margem Complementar (temporada)".
 """
+
+from typing import Optional
 
 import pandas as pd
 import streamlit as st
@@ -9,18 +17,42 @@ from src.dashboard.components.tables import (
     botao_exportar_csv,
     exibir_tabela,
 )
-from src.dashboard.formatters import formatar_moeda, formatar_numero
+from src.dashboard.formatters import (
+    formatar_moeda,
+    formatar_numero,
+)
 from src.dashboard.kpis.consolidacao import eh_emissao
-from src.dashboard.kpis.gerais import contar_consultores
+from src.dashboard.kpis.gerais import (
+    contar_consultores,
+    mascara_margem_complementar,
+)
 from src.dashboard.kpis.produtos import (
     COL_PRODUTO_DETALHADO,
     adicionar_produto_detalhado,
 )
 from src.dashboard.components.divisor import divisor
+from src.dashboard.pages.margem_complementar import (
+    render_resumo_margem_complementar,
+)
+from src.dashboard.ui.kpi_cards_reforma import (
+    LEGENDA_MARGEM_COMPLEMENTAR,
+    texto_dos_quais_mc,
+)
 
 
-def render_tab_em_analise(df_analise, df_sup):
-    """Renderiza aba de contratos Em Analise."""
+def render_tab_em_analise(
+    df_analise,
+    df_sup,
+    mes: Optional[int] = None,
+    ano: Optional[int] = None,
+):
+    """Renderiza aba de contratos Em Analise.
+
+    ``mes``/``ano`` (periodo selecionado) nao sao usados desde que o bloco
+    da Margem Complementar virou resumo + pagina dedicada: a temporada sai
+    da data de HOJE, nunca do mes selecionado. Mantidos na assinatura por
+    compatibilidade com os chamadores.
+    """
     divisor(
         label="Contratos em Analise",
         icon="history",
@@ -29,6 +61,9 @@ def render_tab_em_analise(df_analise, df_sup):
 
     if df_analise.empty:
         st.warning("Nenhum contrato em analise no periodo.")
+        # A temporada MC independe do pipeline de 30 dias: aparece
+        # mesmo sem nenhuma proposta em analise no periodo.
+        render_resumo_margem_complementar()
         return
 
     df_a = df_analise.copy()
@@ -89,6 +124,17 @@ def render_tab_em_analise(df_analise, df_sup):
         st.metric(
             "Consultores",
             formatar_numero(contar_consultores(df_a, df_sup)),
+        )
+
+    # "Dos quais MC" sobre o recorte ja filtrado acima (loja/regiao/
+    # status), mesmo criterio de `calcular_kpis_analise`. A MC segue
+    # dentro dos totais; fora da temporada (qtd 0) nada aparece.
+    df_a_mc = df_a[mascara_margem_complementar(df_a)]
+    if len(df_a_mc) > 0:
+        st.caption(
+            f"Em análise, "
+            f"{texto_dos_quais_mc(len(df_a_mc), df_a_mc['VALOR'].sum())}. "
+            f"{LEGENDA_MARGEM_COMPLEMENTAR}"
         )
 
     # ── Breakdown por produto ─────────────────────
@@ -220,3 +266,5 @@ def render_tab_em_analise(df_analise, df_sup):
     botao_exportar_csv(
         df_detalhe, "em_analise_detalhamento", "exp_em_analise"
     )
+
+    render_resumo_margem_complementar()

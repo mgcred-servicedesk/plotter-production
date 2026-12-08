@@ -21,6 +21,10 @@ from src.dashboard.formatters import (
     formatar_percentual,
 )
 from src.dashboard.components.divisor import divisor
+from src.dashboard.ui.kpi_cards_reforma import (
+    LEGENDA_MARGEM_COMPLEMENTAR,
+    texto_dos_quais_mc,
+)
 
 # ═══════════════════════════════════════════════════════
 # Helpers
@@ -219,9 +223,18 @@ def _card_em_analise(kpis_analise: Dict) -> None:
         return formatar_moeda(v).replace("$", "&#36;")
 
     qtd_fmt = f"{qtd:,}".replace(",", ".")
+    # "Dos quais MC" no mesmo formato do contexto de redigitadas do card
+    # Cancelados (<br><small>), so quando ha MC no pipeline.
+    qtd_mc = int(kpis_analise.get("qtd_analise_mc", 0) or 0)
+    valor_mc = kpis_analise.get("valor_analise_mc", 0) or 0
+    nota_mc = (
+        f"<br><small>{texto_dos_quais_mc(qtd_mc, valor_mc)}</small>"
+        if qtd_mc > 0
+        else ""
+    )
     footer_qtd = (
         f'<span class="mg-prod-footer-meta">'
-        f"&#128203; {qtd_fmt} propostas</span>"
+        f"&#128203; {qtd_fmt} propostas{nota_mc}</span>"
     )
     footer_ctx = ""
     if variacao > 0:
@@ -287,6 +300,12 @@ def _card_cancelados(kpis_cancel: Dict) -> None:
         contexto = (
             f"<br><small>&#8722; {' &#183; '.join(partes)} "
             f"fora da conta</small>"
+        )
+    qtd_mc = int(kpis_cancel.get("qtd_cancelados_mc", 0) or 0)
+    if qtd_mc > 0:
+        valor_mc = kpis_cancel.get("valor_cancelados_mc", 0) or 0
+        contexto += (
+            f"<br><small>{texto_dos_quais_mc(qtd_mc, valor_mc)}</small>"
         )
     footer_qtd = (
         f'<span class="mg-prod-footer-meta">'
@@ -790,6 +809,11 @@ def criar_cards_indicadores_principais(
         _card_em_analise(kpis_analise)
     with col3:
         _card_cancelados(kpis_cancel)
+    if (
+        int(kpis_analise.get("qtd_analise_mc", 0) or 0) > 0
+        or int(kpis_cancel.get("qtd_cancelados_mc", 0) or 0) > 0
+    ):
+        st.caption(LEGENDA_MARGEM_COMPLEMENTAR)
 
     # Espaçamento entre linhas
     st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)

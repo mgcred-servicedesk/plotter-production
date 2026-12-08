@@ -726,6 +726,173 @@ def _contratos_em_analise_historico(mes: int, ano: int) -> pd.DataFrame:
 
 
 # ══════════════════════════════════════════════════════
+# Margem Complementar — temporada da macica (migrations 160/161)
+# ══════════════════════════════════════════════════════
+
+# Contrato do frame (fixo: kpis/margem_complementar.py depende dele).
+# Uma linha por contrato MC da temporada; sem nome de cliente. As 4
+# ultimas colunas vem da migration 161 (duplicidade entre consultores/
+# lojas e fila de averbacao); CHAVE_CLIENTE e opaca, so para contar
+# clientes distintos — NUNCA exibir.
+COLUNAS_MARGEM_COMPLEMENTAR_TEMPORADA = [
+    "ID",
+    "CONTRATO_ID",
+    "NUM_PROPOSTA",
+    "DATA_CADASTRO",
+    "LOJA",
+    "REGIAO",
+    "REGIAO_ATUAL",
+    "CONSULTOR",
+    "BANCO",
+    "TIPO OPER.",
+    "VALOR",
+    "STATUS_MC",
+    "DATA_STATUS_BANCO",
+    "DATA_STATUS_PAGAMENTO",
+    "REDIGITADA_TEMPORADA",
+    "DUPLICIDADE_CLIENTE",
+    "DISPUTA_ATIVA",
+    "POSICAO_FILA",
+    "CHAVE_CLIENTE",
+]
+
+# Chaves que so existem a partir da migration 161. Ausentes = RPC antiga:
+# o loader levanta em vez de assumir "sem duplicidade" (numero com cara
+# de certo e pior que falha visivel).
+_CHAVES_MC_161 = (
+    "duplicidade_cliente", "disputa_ativa", "posicao_fila", "chave_cliente",
+)
+
+
+def _temporada_mc_em_curso(ano_macica: int) -> bool:
+    """True enquanto hoje <= 30/04 do ano da macica (temporada aberta).
+
+    Inclui temporadas futuras (ainda nao iniciadas): o frame vem vazio
+    e o TTL curto faz a primeira digitacao aparecer em ate 15min.
+    """
+    return datetime.now().date() <= date(ano_macica, 4, 30)
+
+
+def carregar_margem_complementar_temporada(ano_macica: int) -> pd.DataFrame:
+    """Contratos de Margem Complementar da temporada da macica ``ano_macica``.
+
+    Temporada Y = ``data_cadastro`` de 01/10/(Y-1) a 30/04/Y (2027 =
+    temporada 2026/27), sem Seguro Prestamista. ``STATUS_MC`` e o estado
+    OBSERVADO no banco (PAGO | CANCELADO | ABERTO | LIQUIDADA): a regra
+    de temporada fechada (aberto sem pagamento = cancelado) e do KPI.
+
+    Frame GLOBAL, sem RLS: o recorte por perfil e do consumidor
+    (``aplicar_rls`` — o frame traz ``REGIAO``, ``REGIAO_ATUAL``,
+    ``LOJA`` e ``CONSULTOR``). Falha de I/O LEVANTA — nunca vazio
+    cacheado no lugar do erro.
+
+    TTL real: 15min com a temporada em curso (hoje <= 30/04/Y), 24h
+    depois dela (temporada fechada).
+    """
+    if _temporada_mc_em_curso(ano_macica):
+        return _margem_complementar_temporada_atual(
+            ano_macica, cache_version=2
+        )
+    return _margem_complementar_temporada_historico(
+        ano_macica, cache_version=2
+    )
+
+
+def _fetch_margem_complementar_temporada(ano_macica: int) -> pd.DataFrame:
+    """Executa a RPC da temporada MC sem cache.
+
+    Variante _json (padrao 057): uma execucao, ~1,5-3 mil linhas, sem
+    paginacao. Retry de 57014 via ``_executar_rpc``; qualquer outro erro
+    sobe. Temporada sem MC = frame vazio COM as colunas do contrato.
+    """
+    all_data = (
+        _executar_rpc(
+            "obter_margem_complementar_temporada_json",
+            {"p_ano_macica": ano_macica},
+        )
+        or []
+    )
+
+    rows = []
+    for c in all_data:
+        faltando = [k for k in _CHAVES_MC_161 if k not in c]
+        if faltando:
+            raise RuntimeError(
+                "obter_margem_complementar_temporada_json sem as colunas "
+                f"da migration 161 ({', '.join(faltando)}): aplicar a 161 "
+                "antes deste app."
+            )
+        rows.append(
+            {
+                "ID": str(c.get("id")),
+                "CONTRATO_ID": c.get("contrato_id"),
+                "NUM_PROPOSTA": str(c.get("num_proposta") or ""),
+                "DATA_CADASTRO": c.get("data_cadastro"),
+                "LOJA": c.get("loja") or "",
+                "REGIAO": c.get("regiao") or "",
+                "REGIAO_ATUAL": c.get("regiao_atual") or "",
+                "CONSULTOR": c.get("consultor") or "",
+                "BANCO": c.get("banco") or "",
+                "TIPO OPER.": c.get("tipo_operacao") or "",
+                # Sem default: valor nulo levanta (TypeError) em vez de
+                # virar 0 calado — mesmo contrato de em analise.
+                "VALOR": float(c.get("valor")),
+                "STATUS_MC": c.get("status_mc"),
+                "DATA_STATUS_BANCO": c.get("data_status_banco"),
+                "DATA_STATUS_PAGAMENTO": c.get("data_status_pagamento"),
+                "REDIGITADA_TEMPORADA": bool(
+                    c.get("redigitada_temporada") or False
+                ),
+                "DUPLICIDADE_CLIENTE": bool(c["duplicidade_cliente"]),
+                "DISPUTA_ATIVA": bool(c["disputa_ativa"]),
+                # NULL = proposta cancelada (fora da fila).
+                "POSICAO_FILA": c["posicao_fila"],
+                # NULL = cliente sem nome (nunca casa).
+                "CHAVE_CLIENTE": c["chave_cliente"],
+            }
+        )
+
+    df = pd.DataFrame(rows, columns=COLUNAS_MARGEM_COMPLEMENTAR_TEMPORADA)
+    for col in ("DATA_CADASTRO", "DATA_STATUS_BANCO", "DATA_STATUS_PAGAMENTO"):
+        df[col] = pd.to_datetime(df[col], errors="coerce")
+    df["VALOR"] = df["VALOR"].astype(float)
+    df["REDIGITADA_TEMPORADA"] = df["REDIGITADA_TEMPORADA"].astype(bool)
+    df["DUPLICIDADE_CLIENTE"] = df["DUPLICIDADE_CLIENTE"].astype(bool)
+    df["DISPUTA_ATIVA"] = df["DISPUTA_ATIVA"].astype(bool)
+    df["POSICAO_FILA"] = df["POSICAO_FILA"].astype("Int64")
+    df["CHAVE_CLIENTE"] = df["CHAVE_CLIENTE"].astype("Int64")
+    return df
+
+
+@st.cache_data(ttl=900)
+def _margem_complementar_temporada_atual(
+    ano_macica: int,
+    cache_version: int = 1,  # v1: formato inicial (migration 160)
+) -> pd.DataFrame:
+    """Temporada MC em curso (global, sem perfil). TTL 15min.
+
+    ``cache_version`` porque o corpo e uma delegacao de uma linha: o
+    ``st.cache_data`` versiona esta funcao, nao o ``_fetch_``. Bump
+    obrigatorio a cada mudanca de formato do fetch ou da RPC (ver
+    ``_fim_relacionamento_liga_atual``).
+    """
+    return _fetch_margem_complementar_temporada(ano_macica)
+
+
+@st.cache_data(ttl=86400)
+def _margem_complementar_temporada_historico(
+    ano_macica: int,
+    cache_version: int = 1,  # v1: formato inicial (migration 160)
+) -> pd.DataFrame:
+    """Temporada MC fechada (global, sem perfil). TTL 24h.
+
+    Preservado pelo botao "Atualizar Dados" (meses fechados). Ver
+    ``_margem_complementar_temporada_atual`` para o ``cache_version``.
+    """
+    return _fetch_margem_complementar_temporada(ano_macica)
+
+
+# ══════════════════════════════════════════════════════
 # Digitacao diaria (todos os status)
 # ══════════════════════════════════════════════════════
 
@@ -870,6 +1037,7 @@ def _fetch_digitacao_diaria_detalhe(
         "grupo_dashboard",
         "categoria_codigo",
         "TIPO_PRODUTO",
+        "eh_margem_complementar",
         "VALOR",
         "qtd_digitada",
     ]
@@ -899,6 +1067,11 @@ def _fetch_digitacao_diaria_detalhe(
                 # None enquanto a migration 132 nao roda → o fallback
                 # nao preenche nada (comportamento anterior).
                 "TIPO_PRODUTO": r.get("tipo_produto"),
+                # False enquanto a migration 159 nao roda → a Margem
+                # Complementar fica em CONSIGNADO (comportamento anterior).
+                "eh_margem_complementar": bool(
+                    r.get("eh_margem_complementar") or False
+                ),
                 "VALOR": float(r.get("valor_digitado", 0) or 0),
                 "qtd_digitada": int(r.get("qtd_digitada", 0) or 0),
             }
@@ -3842,6 +4015,7 @@ CACHES_ATUALIZAR_DADOS = (
     carregar_supervisores,
     _contratos_pagos_atual,
     _contratos_em_analise_atual,
+    _margem_complementar_temporada_atual,
     _digitacao_diaria_atual,
     _digitacao_detalhe_atual,
     _contratos_cancelados_atual,
@@ -3875,6 +4049,7 @@ CACHES_ATUALIZAR_DADOS = (
 CACHES_PRESERVADOS_NO_REFRESH = (
     _contratos_pagos_historico,
     _contratos_em_analise_historico,
+    _margem_complementar_temporada_historico,
     _digitacao_diaria_historico,
     _digitacao_detalhe_historico,
     _contratos_cancelados_historico,

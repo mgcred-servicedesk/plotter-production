@@ -21,7 +21,7 @@ gestor e gerente_comercial; supervisor/consultor sao fail-closed), com
 leitura fail-closed do query param. Estas funcoes nao reavaliam permissao.
 """
 
-from typing import Optional
+from typing import Dict, Optional
 
 import pandas as pd
 import streamlit as st
@@ -48,9 +48,18 @@ from src.dashboard.kpis.detalhes_cards import (
     rotular_produto_sem_grupo,
     separar_portabilidade,
 )
+from src.dashboard.kpis.gerais import (
+    calcular_kpis_analise,
+    calcular_kpis_cancelados,
+)
+from src.dashboard.kpis.produtos import separar_margem_complementar
 from src.dashboard.loaders import carregar_digitacao_diaria_detalhe
 from src.dashboard.rls import aplicar_rls
-from src.dashboard.ui.kpi_cards_reforma import _calcular_indicador_media
+from src.dashboard.ui.kpi_cards_reforma import (
+    LEGENDA_MARGEM_COMPLEMENTAR,
+    _calcular_indicador_media,
+    texto_dos_quais_mc,
+)
 from src.dashboard.components.divisor import divisor
 
 
@@ -93,6 +102,22 @@ def _divider_quadro(label: str, icon: str) -> None:
 def _divider_titulo(label: str, icon: str) -> None:
     """Divider azul padrao para o titulo da pagina de detalhe."""
     divisor(label=label, icon=icon, color="blue")
+
+
+def _nota_margem_complementar(rotulo: str, qtd: int, valor: float) -> None:
+    """Legenda "dos quais MC" do card de origem, so com MC no recorte.
+
+    Mesmo texto e mesmos numeros do card (``qtd``/``valor`` vem das
+    chaves ``*_mc`` de ``calcular_kpis_analise`` /
+    ``calcular_kpis_cancelados``). Fora da temporada (qtd 0) nao
+    renderiza nada.
+    """
+    if qtd <= 0:
+        return
+    st.caption(
+        f"{rotulo}, {texto_dos_quais_mc(qtd, valor)}. "
+        f"{LEGENDA_MARGEM_COMPLEMENTAR}"
+    )
 
 
 # ──────────────────────────────────────────────────────────────────
@@ -330,6 +355,7 @@ def render_detalhe_em_analise(
     du_decorridos: int,
     du_total: int,
     perfil: Optional[str] = None,
+    kpis_analise: Optional[Dict] = None,
 ) -> None:
     """Pagina de detalhe do card "Em Analise".
 
@@ -351,12 +377,22 @@ def render_detalhe_em_analise(
     escopo do usuário — não o agregado global, que vazaria digitação de
     fora do escopo para perfis não-admin.
 
+    Margem Complementar: coluna propria ``MARGEM COMPL.`` nos quadros
+    por produto (2 e 4) e a legenda "dos quais MC" do card no topo,
+    quando ``kpis_analise`` traz MC (``qtd_analise_mc`` > 0).
+
     Admin/gestor usam ``REGIAO``; gerente_comercial usa ``LOJA``.
     """
     dim = _dimensao_por_perfil(perfil)
     label_dim = "Loja" if dim == "LOJA" else "Região"
 
     _divider_titulo("Detalhe — Em Análise", "history")
+    kpis_analise = kpis_analise or {}
+    _nota_margem_complementar(
+        "Em análise",
+        int(kpis_analise.get("qtd_analise_mc", 0) or 0),
+        kpis_analise.get("valor_analise_mc", 0) or 0,
+    )
 
     # 1. Cards por dimensao
     _divider_quadro(f"Por {label_dim}", "map")
@@ -377,11 +413,16 @@ def render_detalhe_em_analise(
             f"Digitação do Último Dia{f' — {rotulo}' if rotulo else ''}",
             "event_available",
         )
-        # Portabilidade em coluna propria, separada do consignado
-        # Novo/Refin (os dois tem grupo_dashboard CONSIGNADO); produto
-        # sem categoria leva o proprio tipo como coluna, nunca OUTROS.
+        # Portabilidade e Margem Complementar em colunas proprias,
+        # separadas do consignado Novo/Refin (todos tem grupo_dashboard
+        # CONSIGNADO); produto sem categoria leva o proprio tipo como
+        # coluna, nunca OUTROS. A MC depende da flag
+        # `eh_margem_complementar` da RPC (migration 159); sem ela o
+        # frame passa inalterado e a MC fica em CONSIGNADO.
         df_ultimo_prod = rotular_produto_sem_grupo(
-            separar_portabilidade(adicionar_produto_detalhado(df_ultimo))
+            separar_margem_complementar(
+                separar_portabilidade(adicionar_produto_detalhado(df_ultimo))
+            )
         )
         _exibir_pivot(
             detalhe_analise_pivot(
@@ -424,11 +465,14 @@ def render_detalhe_em_analise(
             )
 
     # 4. Analise por Produto (pivot dimensao × Produto, PACK desmembrado
-    # e Portabilidade separada do consignado Novo/Refin)
+    # e Portabilidade / Margem Complementar separadas do consignado
+    # Novo/Refin)
     _divider_quadro("Análise por Produto", "sell")
     _exibir_pivot(
         detalhe_analise_pivot(
-            separar_portabilidade(adicionar_produto_detalhado(df_analise)),
+            separar_margem_complementar(
+                separar_portabilidade(adicionar_produto_detalhado(df_analise))
+            ),
             dim,
             COL_PRODUTO_DETALHADO,
         ),
@@ -454,6 +498,7 @@ def render_detalhe_cancelados(
     du_decorridos: int,
     du_total: int,
     perfil: Optional[str] = None,
+    kpis_cancel: Optional[Dict] = None,
 ) -> None:
     """Pagina de detalhe do card "Cancelados".
 
@@ -467,12 +512,23 @@ def render_detalhe_cancelados(
     4. Reaproveitamento — composicao (redigitada/recuperada + oportunidade
        perdida por nivel); nao tem pivot/projecao.
 
+    Margem Complementar: coluna propria ``MARGEM COMPL.`` no quadro 2
+    e a legenda "dos quais MC" do card no topo, quando ``kpis_cancel``
+    traz MC (``qtd_cancelados_mc`` > 0) — sem esconder: a MC continua no
+    total e no farol.
+
     Admin/gestor usam ``REGIAO``; gerente_comercial usa ``LOJA``.
     """
     dim = _dimensao_por_perfil(perfil)
     label_dim = "Loja" if dim == "LOJA" else "Região"
 
     _divider_titulo("Detalhe — Cancelados", "warning")
+    kpis_cancel = kpis_cancel or {}
+    _nota_margem_complementar(
+        "Cancelados líquidos",
+        int(kpis_cancel.get("qtd_cancelados_mc", 0) or 0),
+        kpis_cancel.get("valor_cancelados_mc", 0) or 0,
+    )
 
     # 1. Cards por dimensao (farol invertido: acima da media = ruim)
     _divider_quadro(f"Por {label_dim}", "map")
@@ -486,11 +542,13 @@ def render_detalhe_cancelados(
     )
 
     # 2. Cancelados por Produto (pivot dimensao × Produto, liquidos,
-    #    PACK desmembrado)
+    #    PACK desmembrado, Margem Complementar em coluna propria)
     _divider_quadro("Cancelados por Produto", "sell")
     _exibir_pivot(
         detalhe_cancelados_pivot(
-            adicionar_produto_detalhado(df_cancelados),
+            separar_margem_complementar(
+                adicionar_produto_detalhado(df_cancelados)
+            ),
             dim,
             COL_PRODUTO_DETALHADO,
         ),
@@ -659,12 +717,18 @@ def render_drilldown_card(
         df_digitacao_detalhe = aplicar_rls(
             carregar_digitacao_diaria_detalhe(mes, ano)
         )
+        # KPIs do card com os MESMOS frames que `app.py` passa a
+        # `obter_kpis_pipeline_periodo` — o "dos quais MC" do detalhe
+        # bate com o do card.
         render_detalhe_em_analise(
             df_analise=df_analise,
             df_digitacao_detalhe=df_digitacao_detalhe,
             du_decorridos=du_decorridos,
             du_total=du_total,
             perfil=perfil,
+            kpis_analise=calcular_kpis_analise(
+                df_analise, df, du_decorridos
+            ),
         )
     elif card_page == "cancelados":
         render_detalhe_cancelados(
@@ -672,6 +736,9 @@ def render_drilldown_card(
             du_decorridos=du_decorridos,
             du_total=du_total,
             perfil=perfil,
+            kpis_cancel=calcular_kpis_cancelados(
+                df_cancelados, df, df_analise
+            ),
         )
     elif card_page == "media_consultor":
         render_detalhe_media_consultor(

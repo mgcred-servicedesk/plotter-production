@@ -529,11 +529,26 @@ def _render_assertividade_consultores(
             formatar_numero(res["total_redigitadas"]),
         )
 
-    st.caption(
+    # Margem Complementar: colunas "das quais MC" no fim da tabela, so
+    # quando ha MC no recorte. Sao subconjunto de Propostas/Redigitadas
+    # (a formula nao muda); fora da temporada a tabela fica como antes.
+    tem_mc = int(res.get("total_propostas_mc", 0) or 0) > 0
+    colunas_mc = {
+        "total_propostas_mc": "Propostas MC",
+        "redigitadas_mc": "Redigitadas MC",
+    }
+
+    legenda = (
         "Assertividade = 1 - redigitadas / (pagas + em analise + "
         "canceladas) por consultor. Quanto menor, mais retrabalho "
         "operacional (redigitacao de proposta)."
     )
+    if tem_mc:
+        legenda += (
+            " Propostas MC e Redigitadas MC: parcela de Margem "
+            "Complementar, já incluída em Propostas e Redigitadas."
+        )
+    st.caption(legenda)
 
     df_tab = por_consultor.rename(
         columns={
@@ -541,11 +556,19 @@ def _render_assertividade_consultores(
             "total_propostas": "Propostas",
             "redigitadas": "Redigitadas",
             "assertividade": "Assertividade (%)",
+            **colunas_mc,
         }
     )
+    colunas_numero = ["Propostas", "Redigitadas"]
+    if tem_mc:
+        colunas_numero += list(colunas_mc.values())
+    else:
+        df_tab = df_tab.drop(
+            columns=list(colunas_mc.values()), errors="ignore"
+        )
     exibir_tabela(
         df_tab,
-        colunas_numero=["Propostas", "Redigitadas"],
+        colunas_numero=colunas_numero,
         colunas_percentual=["Assertividade (%)"],
     )
 

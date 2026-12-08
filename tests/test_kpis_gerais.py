@@ -535,6 +535,7 @@ class TestCalcularKpisAnalise:
         assert r == {
             "valor_analise": 0, "qtd_analise": 0, "ticket_medio_analise": 0,
             "media_diaria_analise": 0, "variacao_analise": 0,
+            "valor_analise_mc": 0, "qtd_analise_mc": 0,
         }
 
     def test_calculo(self):
@@ -547,6 +548,25 @@ class TestCalcularKpisAnalise:
         assert r["media_diaria_analise"] == pytest.approx(150.0)
         # total digitado = 2000 + 1500 = 3500 → média 350; 150/350 = 42.857%
         assert r["variacao_analise"] == pytest.approx(150 / 350 * 100)
+
+    def test_sem_pagos_frame_vazio_com_valor(self):
+        # Ramo "sem pagos" do app.py: os pagos chegam como frame vazio
+        # COM a coluna VALOR. Antes o app passava pd.DataFrame() sem
+        # colunas e a funcao levantava KeyError com analise nao vazia.
+        df_analise = pd.DataFrame({"VALOR": [1000.0, 500.0]})
+        sem_pagos = pd.DataFrame({"VALOR": pd.Series(dtype=float)})
+        r = calcular_kpis_analise(df_analise, sem_pagos, du_decorridos=5)
+        assert r["valor_analise"] == pytest.approx(1500.0)
+        # Sem pagos, o pipeline e todo o digitado: variacao = 100%.
+        assert r["variacao_analise"] == pytest.approx(100.0)
+
+    def test_pagos_sem_coluna_valor_falha_alto(self):
+        # A funcao NAO tolera frame de pagos sem VALOR — no caminho
+        # normal isso seria frame malformado; quem chama sem pagos deve
+        # passar o frame vazio com a coluna (ver teste acima).
+        df_analise = pd.DataFrame({"VALOR": [1000.0]})
+        with pytest.raises(KeyError):
+            calcular_kpis_analise(df_analise, pd.DataFrame(), 5)
 
 
 @pytest.mark.unit
@@ -583,6 +603,8 @@ class TestCalcularKpisCancelados:
             "qtd_bruto": 0,
             "qtd_redigitadas": 0,
             "qtd_recuperadas": 0,
+            "valor_cancelados_mc": 0,
+            "qtd_cancelados_mc": 0,
         }
 
     def test_indice_perda(self):

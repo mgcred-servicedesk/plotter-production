@@ -52,6 +52,13 @@ from src.dashboard.pages.dashboard_pontuacao import (
     render_diagnostico_pontuacao,
 )
 from src.dashboard.pages.detalhes_cards import render_drilldown_card
+from src.dashboard.pages.margem_complementar import (
+    abrir_acompanhamento_mc,
+    acompanhamento_mc_solicitado,
+    ha_margem_complementar_no_escopo,
+    render_pagina_margem_complementar,
+    render_resumo_margem_complementar,
+)
 from src.dashboard.loaders import (
     carregar_consultores_ativos,
     carregar_contratos_pagos_intervalo,
@@ -193,6 +200,38 @@ def _limpar_caches_periodo() -> None:
     limpar_cache_comparativos()
     limpar_cache_chat_ia()
     st.session_state.pop("_periodo_carregado", None)
+
+
+# Aba a reabrir ao voltar da pagina "Acompanhamento MC": o `st.pills` da
+# navegacao nao e renderizado enquanto a pagina esta aberta, e o Streamlit
+# apaga o estado de widget que nao aparece num run. Estado do proprio
+# `main()` (como `_periodo_carregado`).
+_NAV_RETORNO_MC = "_nav_principal_retorno_mc"
+
+
+def _render_acompanhamento_mc_se_aberto(df_sup: pd.DataFrame) -> bool:
+    """Renderiza a pagina "Acompanhamento MC" se pedida; True = encerrar.
+
+    So na view de Vendas (Pontuacao/Campanhas tem dispatch proprio). O
+    gate e fail-closed por ``mc_acompanhamento`` no perfil EFETIVO
+    (considera "Visualizar Como"); flag sem permissao e descartada. A
+    pagina carrega a propria temporada e recorta com ``aplicar_rls`` —
+    nao depende dos frames do mes, por isso abre tambem sem pagos e com
+    pipeline vazio.
+    """
+    if st.session_state.get("dashboard_view", "vendas") != "vendas":
+        return False
+    from src.dashboard.rls import _obter_perfil_efetivo
+
+    perfil = (_obter_perfil_efetivo() or {}).get("perfil")
+    if not acompanhamento_mc_solicitado(perfil):
+        return False
+    if _NAV_RETORNO_MC not in st.session_state:
+        st.session_state[_NAV_RETORNO_MC] = st.session_state.get(
+            "nav_principal"
+        )
+    render_pagina_margem_complementar(df_sup)
+    return True
 
 
 def _render_aviso_pontuacao_fallback(df_pontos: pd.DataFrame) -> None:
@@ -416,8 +455,18 @@ def main():
         dia_ref = hoje.day if (ano == hoje.year and mes == hoje.month) else 1
         _, du_decorridos, _ = calcular_dias_uteis(ano, mes, dia_ref)
 
+        # Pagina "Acompanhamento MC" nos ramos sem pagos: eles encerram
+        # antes do roteamento do fluxo principal (adiante, apos os
+        # filtros da sidebar). A pagina independe dos frames do mes.
+        if df.empty and _render_acompanhamento_mc_se_aberto(df_sup):
+            return
+
         if df.empty and df_analise.empty and df_cancelados.empty:
             st.warning("Nenhum dado encontrado para o periodo selecionado.")
+            # A temporada MC independe do mes: mesmo sem dado no periodo,
+            # oferece o resumo + botao da pagina "Acompanhamento MC"
+            # (some sozinho se nao houver MC no escopo).
+            render_resumo_margem_complementar()
             return
 
         if df.empty:
@@ -425,9 +474,14 @@ def main():
                 "Nenhum contrato pago no periodo. Exibindo apenas propostas em analise."
             )
             df_analise = aplicar_rls(df_analise)
-            # Sem contratos pagos, mostrar apenas card de analise
+            # Sem contratos pagos, mostrar apenas card de analise. Os
+            # pagos entram como frame vazio COM a coluna VALOR: a funcao
+            # soma df["VALOR"] e um pd.DataFrame() sem colunas levantava
+            # KeyError sempre que havia proposta em analise.
             kpis_analise = calcular_kpis_analise(
-                df_analise, pd.DataFrame(), du_decorridos
+                df_analise,
+                pd.DataFrame({"VALOR": pd.Series(dtype=float)}),
+                du_decorridos,
             )
             kpis_vazio = {
                 "total_vendas": 0,
@@ -446,7 +500,7 @@ def main():
                 },
                 {"media_du_loja": 0, "media_du_consultor": 0},
             )
-            render_tab_em_analise(df_analise, df_sup)
+            render_tab_em_analise(df_analise, df_sup, mes=mes, ano=ano)
             return
 
         # ── Snapshots pre-RLS para heatmap comparativo ──
@@ -576,6 +630,13 @@ def main():
             df_cancelados_f = aplicar_filtros_ui(df_cancelados_f)
             df_metas_f = filtrar_metas_ui(df_metas_f, df_f)
             df_metas_prod_f = filtrar_metas_ui(df_metas_prod_f, df_f)
+
+        # ── Pagina "Acompanhamento MC" (todos os perfis) ──
+        # Depois dos filtros da sidebar (Visualizar Como e Loja/Consultor
+        # seguem renderizados e com estado) e antes de qualquer KPI do
+        # mes: a pagina carrega a propria temporada, nao usa nada daqui.
+        if _render_acompanhamento_mc_se_aberto(df_sup_f):
+            return
 
         # ── Denominador PONDERADO do headcount (migration 091) ─
         # Mesma fonte do `weightedHeadcount` do Caderno, para que os dois
@@ -888,6 +949,14 @@ def main():
                 mes=mes,
                 ano=ano,
                 prestamista=dados_prestamista,
+                # Botao "Margem Complementar" na fileira de drill-down:
+                # so para quem ve a fileira e so com MC no escopo.
+                on_abrir_mc=(
+                    abrir_acompanhamento_mc
+                    if pode_ver("cards_drilldown", role)
+                    and ha_margem_complementar_no_escopo()
+                    else None
+                ),
             )
 
             # Resumo Executivo comentado (após KPIs visuais)
@@ -1152,7 +1221,9 @@ def main():
                 "tab_em_analise",
                 "Em Analise",
                 "schedule",
-                lambda: render_tab_em_analise(df_analise_f, df_sup_f),
+                lambda: render_tab_em_analise(
+                    df_analise_f, df_sup_f, mes=mes, ano=ano
+                ),
             ),
             _AbaNav(
                 "tab_detalhes",
@@ -1208,10 +1279,19 @@ def main():
         # (.ant-tabs-nav-more{display:none}), tornando as abas que
         # transbordam inacessiveis em telas estreitas.
         # `required=True` impede desselecionar e cair sem nenhuma aba.
+        # Volta da pagina "Acompanhamento MC": o estado do pills foi
+        # apagado enquanto ela estava aberta; o default reabre a aba de
+        # onde o usuario saiu (a identidade do pills e so a key, entao
+        # trocar o default nao reseta a selecao nos runs seguintes).
+        _aba_retorno = st.session_state.pop(_NAV_RETORNO_MC, None)
         tab = st.pills(
             "Navegacao principal",
             options=rotulos_visiveis,
-            default=rotulos_visiveis[0],
+            default=(
+                _aba_retorno
+                if _aba_retorno in rotulos_visiveis
+                else rotulos_visiveis[0]
+            ),
             required=True,
             format_func=lambda r: f":material/{icones_aba[r]}: {r}",
             label_visibility="collapsed",

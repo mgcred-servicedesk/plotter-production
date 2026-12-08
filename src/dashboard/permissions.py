@@ -23,6 +23,9 @@ Elementos (keys):
     cards_drilldown       Botoes de detalhe (drill-down) dos
                           cards de contexto (Em Analise,
                           Cancelados, Medias)
+    mc_acompanhamento     Pagina "Acompanhamento MC" (Margem
+                          Complementar da temporada inteira),
+                          cada perfil no seu recorte (aplicar_rls)
     resumo_lojas_pontuacao Resumo por loja no fim do Dashboard
                           de Pontuacao (pontos, projecao,
                           atingimento, meta diaria)
@@ -141,6 +144,16 @@ MATRIZ: dict[str, dict[str, bool]] = {
         "gerente_comercial": True,
         "supervisor": False,
         "consultor": False,
+    },
+    # Pagina dedicada da Margem Complementar. Chave PROPRIA (nao reusa
+    # `cards_drilldown`, que exclui supervisor/consultor): todos acessam,
+    # cada um no seu recorte (aplicar_rls dentro da pagina).
+    "mc_acompanhamento": {
+        "admin": True,
+        "gestor": True,
+        "gerente_comercial": True,
+        "supervisor": True,
+        "consultor": True,
     },
     # Tabela por loja no fim do Dashboard de Pontuacao
     "resumo_lojas_pontuacao": {

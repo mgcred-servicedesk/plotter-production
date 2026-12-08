@@ -62,8 +62,9 @@ público). Principais:
 |---|---|---|
 | `carregar_periodo_dashboard(mes, ano, on_progress=None)` | `DadosPeriodo` (7 frames do período, já normalizados) | — (compõe os loaders abaixo; sem cache próprio) |
 | `consolidar_dados(mes, ano)` | `(df, df_metas, df_sup)` pagos | 30 min / 24 h |
-| `carregar_contratos_em_analise(mes, ano)` | DataFrame pipeline | 30 min / 24 h |
-| `carregar_contratos_cancelados(mes, ano)` | DataFrame cancelados | 30 min / 24 h |
+| `carregar_contratos_em_analise(mes, ano)` | DataFrame pipeline | 15 min / 6 h |
+| `carregar_contratos_cancelados(mes, ano)` | DataFrame cancelados | 15 min / 6 h |
+| `carregar_margem_complementar_temporada(ano_macica)` | DataFrame MC da temporada (ver [seção](#margem-complementar--temporada-migration-160)) | 15 min / 24 h (por temporada, não por mês) |
 | `carregar_metas_produto(mes, ano)` | DataFrame metas por produto | 6 h / 24 h |
 | `carregar_metas_consultor(mes, ano, loja)` | dict `{meta_prata, meta_ouro}` | 6 h / 24 h |
 | `carregar_pontuacao_efetiva(mes, ano)` | DataFrame via RPC | 6 h / 24 h |
@@ -251,7 +252,9 @@ def _contratos_pagos_historico(mes: int, ano: int) -> pd.DataFrame:
 
 | Tipo de dado | `_atual` | `_historico` |
 |---|---|---|
-| Contratos (pagos, em análise, cancelados) | 1800s (30 min) | 86400s (24 h) |
+| Contratos pagos (`consolidar_dados`) | 1800s (30 min) | 86400s (24 h) |
+| Contratos em análise e cancelados | 900s (15 min) | 21600s (6 h) |
+| Margem Complementar — temporada (`_atual` = até 30/04 da maciça) | 900s (15 min) | 86400s (24 h) |
 | Pontuação (RPC) | 21600s (6 h) | 86400s (24 h) |
 | Metas / Metas por produto | 21600s (6 h) | 86400s (24 h) |
 | Categorias, Períodos, Feriados | 86400s (24 h) | — (imutável) |
@@ -466,3 +469,36 @@ O novo analitico nao altera os KPIs de Reconquista nem o acelerador.
 A migration inclui bloco independente `FDR_VALIDATION_BEGIN` para
 conferir carga/reimportacao, preservacao de qtde 0, competencias
 isoladas, rejeicoes e permissoes dentro de `BEGIN`/`ROLLBACK`.
+
+## Margem Complementar — temporada (migration 160)
+
+`carregar_margem_complementar_temporada(ano_macica)` chama a RPC
+`obter_margem_complementar_temporada_json(p_ano_macica)` uma vez (padrão
+057, ~1,5–3 mil linhas, sem paginação; retry de 57014 via
+`_executar_rpc`, qualquer outro erro sobe e nunca é cacheado como
+vazio). Regra de negócio em
+[business-rules.md#margem-complementar-temporada](business-rules.md#margem-complementar-temporada).
+
+- **Frame** (`COLUNAS_MARGEM_COMPLEMENTAR_TEMPORADA`, contrato fixo de
+  `kpis/margem_complementar.py`): `ID` (str), `CONTRATO_ID`,
+  `NUM_PROPOSTA`, `DATA_CADASTRO`, `LOJA`, `REGIAO` (point-in-time),
+  `REGIAO_ATUAL`, `CONSULTOR`, `BANCO`, `TIPO OPER.` (textos nulos →
+  `""`), `VALOR` (float; nulo levanta), `STATUS_MC` (estado observado:
+  `PAGO`/`CANCELADO`/`ABERTO`/`LIQUIDADA`), `DATA_STATUS_BANCO`,
+  `DATA_STATUS_PAGAMENTO` (datetime64, NaT se nulo),
+  `REDIGITADA_TEMPORADA` (bool). Temporada sem MC = frame vazio com
+  essas colunas. Sem nome de cliente.
+- **Sem RLS no loader**: frame global; o consumidor aplica `aplicar_rls`
+  (colunas `REGIAO_ATUAL`/`LOJA`/`CONSULTOR` presentes).
+- **Cache por temporada, não por mês**:
+  `_margem_complementar_temporada_atual` (TTL 15 min) enquanto
+  hoje ≤ 30/04/Y — inclui temporada futura, que vem vazia —;
+  `_margem_complementar_temporada_historico` (TTL 24 h) depois. Ambos
+  com `cache_version=1`; o `_atual` entra em `CACHES_ATUALIZAR_DADOS`, o
+  `_historico` em `CACHES_PRESERVADOS_NO_REFRESH`.
+- **`produto_id = ANY(ARRAY(subquery))` em vez de JOIN com `produtos`**
+  (decisão da 160): com o array o planner faz BitmapAnd entre
+  `idx_contratos_produto_id` e `idx_contratos_cadastro_status`; com JOIN
+  varria a faixa de datas inteira (25.868 contratos, 13.817 buffers, 1,3 s
+  em 2027 contra 1.694 buffers, 0,38 s). Repetir o padrão ao filtrar
+  contratos por atributo de produto numa janela longa.

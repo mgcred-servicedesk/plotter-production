@@ -541,6 +541,52 @@ class TestDigitacaoDetalheFallbackCategoria:
 
 
 @pytest.mark.unit
+class TestDigitacaoDetalheFlagMargemComplementar:
+    """A flag ``eh_margem_complementar`` (migration 159) chega ao frame.
+
+    Sem ela o quadro "Digitacao do Ultimo Dia" nao separa a MC
+    (``separar_margem_complementar`` so ve SUBTIPO ou a flag).
+    """
+
+    @pytest.fixture(autouse=True)
+    def _stub_categorias(self, monkeypatch):
+        monkeypatch.setattr(
+            loaders,
+            "carregar_categorias",
+            lambda: TestPreencherCategoriaFallback.CATEGORIAS,
+        )
+
+    def _carregar(self, monkeypatch, linhas):
+        monkeypatch.setattr(loaders, "_executar_rpc", lambda nome, p: linhas)
+        return loaders._fetch_digitacao_diaria_detalhe(10, 2026)
+
+    def test_flag_mapeada_por_linha(self, monkeypatch):
+        df = self._carregar(monkeypatch, [
+            _linha_digitacao(
+                "CONSIG_BMG", "CONSIGNADO", eh_margem_complementar=True
+            ),
+            _linha_digitacao(
+                "CONSIG_BMG", "CONSIGNADO", eh_margem_complementar=False
+            ),
+            _linha_digitacao(
+                "CONSIG_BMG", "CONSIGNADO", eh_margem_complementar=None
+            ),
+        ])
+        assert df["eh_margem_complementar"].tolist() == [True, False, False]
+
+    def test_rpc_antiga_sem_flag_vira_false(self, monkeypatch):
+        # Antes da 159 a coluna nao existe: MC segue em CONSIGNADO.
+        df = self._carregar(
+            monkeypatch, [_linha_digitacao("CONSIG_BMG", "CONSIGNADO")]
+        )
+        assert df["eh_margem_complementar"].tolist() == [False]
+
+    def test_frame_vazio_traz_a_coluna(self, monkeypatch):
+        df = self._carregar(monkeypatch, [])
+        assert "eh_margem_complementar" in df.columns
+
+
+@pytest.mark.unit
 class TestCarregarUniversoLojas:
     """Composição pura: mês corrente → lojas ativas; histórico → metas."""
 

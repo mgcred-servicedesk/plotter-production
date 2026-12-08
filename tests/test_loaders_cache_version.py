@@ -205,6 +205,8 @@ class TestCatracaCacheVersionEmWrappersQueDelegam:
             "_consolidar_historico",
             "_fim_relacionamento_liga_atual",
             "_fim_relacionamento_liga_historico",
+            "_margem_complementar_temporada_atual",
+            "_margem_complementar_temporada_historico",
         }
         for nome in protegidos:
             assert wrappers.get(nome) is True, (
@@ -227,6 +229,11 @@ class TestCatracaCacheVersionEmWrappersQueDelegam:
                 "carregar_fim_relacionamento_liga",
                 ("_fim_relacionamento_liga_atual",
                  "_fim_relacionamento_liga_historico"),
+            ),
+            (
+                "carregar_margem_complementar_temporada",
+                ("_margem_complementar_temporada_atual",
+                 "_margem_complementar_temporada_historico"),
             ),
         ],
     )
@@ -296,6 +303,42 @@ def test_versao_invalida_cache_real(
             primeiro, repetido, atualizado = (
                 primeiro[0], repetido[0], atualizado[0]
             )
+        pd.testing.assert_frame_equal(primeiro, repetido)
+        assert atualizado["VALOR"].tolist() == [2]
+    finally:
+        wrapper.clear()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "nome_wrapper",
+    [
+        "_margem_complementar_temporada_atual",
+        "_margem_complementar_temporada_historico",
+    ],
+)
+def test_versao_invalida_cache_real_margem_complementar(
+    monkeypatch, nome_wrapper,
+):
+    """Variante do teste acima: o fetch da temporada MC recebe so
+    ``ano_macica`` (sem mes/ano)."""
+    chamadas = []
+
+    def fetch_fake(ano_macica):
+        chamadas.append(ano_macica)
+        return pd.DataFrame({"VALOR": [len(chamadas)]})
+
+    monkeypatch.setattr(
+        loaders, "_fetch_margem_complementar_temporada", fetch_fake
+    )
+    wrapper = getattr(loaders, nome_wrapper)
+    wrapper.clear()
+    try:
+        primeiro = wrapper(2027, 1)
+        repetido = wrapper(2027, 1)
+        assert chamadas == [2027]
+        atualizado = wrapper(2027, 2)
+        assert chamadas == [2027, 2027]
         pd.testing.assert_frame_equal(primeiro, repetido)
         assert atualizado["VALOR"].tolist() == [2]
     finally:
