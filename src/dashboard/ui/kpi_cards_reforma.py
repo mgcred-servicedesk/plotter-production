@@ -1086,7 +1086,7 @@ def _sub_promessas_v3(totais: Dict) -> str:
 
 
 def _texto_liga_secundaria(totais: Dict) -> str:
-    """Linha "Liga do banco" do card de Efetivadas (>= 11/2026).
+    """Linha "Liga Help" do card de Efetivadas (>= 11/2026).
 
     A liga continua importada como metrica propria: mostra a contagem
     `qtde = 1` quando ha liga do periodo; senao diz por que nao ha
@@ -1095,13 +1095,13 @@ def _texto_liga_secundaria(totais: Dict) -> str:
     """
     status = totais.get("liga_status", LIGA_FORA)
     if status == LIGA_NAO_IMPORTADA:
-        return "Liga do banco: não importada"
+        return "Liga Help: não importada"
     if status == LIGA_ERRO:
-        return "Liga do banco: indisponível"
+        return "Liga Help: indisponível"
     n = totais.get("liga_efetivadas")
     if n is None:
-        return "Liga do banco: indisponível"
-    return f"Liga do banco: {int(n):,} contabilizadas"
+        return "Liga Help: indisponível"
+    return f"Liga Help: {int(n):,} contabilizadas"
 
 
 def render_cards_reconquista(

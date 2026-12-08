@@ -1529,7 +1529,7 @@ os meses ≤ 08/2026 ainda saem dele. As regras próprias do export estão em
 **Decisão de 08/12/2026.** A partir da apuração de **11/2026** as
 **Efetivadas** (card e acelerador) são os clientes **ELEGÍVEIS** do
 *Extrator de Reconquistas* do banco. A liga continua sendo importada,
-como **métrica própria**: linha "Liga do banco: N contabilizadas" no card
+como **métrica própria**: linha "Liga Help: N contabilizadas" no card
 e sub-aba *Liga*. As duas não se somam. 09–10/2026 seguem pela liga.
 
 | | |

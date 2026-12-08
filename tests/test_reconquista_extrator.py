@@ -8,7 +8,7 @@ Cobre as quatro camadas da troca de fonte:
   `totais["efetivadas"]`, a liga vira `liga_efetivadas`, estados de
   falha nunca viram zero nem o numero da liga, e o acelerador por
   consultor passa a usar o extrator;
-- card principal: "—" sem extrator, linha "Liga do banco";
+- card principal: "—" sem extrator, linha "Liga Help";
 - sub-aba "Reconquistas" do analitico.
 """
 import pandas as pd
@@ -303,14 +303,14 @@ class TestCardExtrator:
         at, html = _html_card(_dados_card("ok"))
         assert "Reconquistas elegíveis" in html
         assert ">260<" in html
-        assert "Liga do banco: 190 contabilizadas" in html
+        assert "Liga Help: 190 contabilizadas" in html
         assert "<strong>262</strong> com Efetivadas" in html
         assert "Contabilizadas pela liga" not in html
         assert not at.warning
 
     def test_liga_nao_importada_so_muda_a_linha_secundaria(self):
         at, html = _html_card(_dados_card("ok", liga_status="nao_importada"))
-        assert "Liga do banco: não importada" in html
+        assert "Liga Help: não importada" in html
         assert ">260<" in html
         # liga ausente nao gera aviso nem bloqueia o acelerador
         assert not at.warning
@@ -331,7 +331,7 @@ class TestCardExtrator:
         dados = _dados_card("fora")
         _, html = _html_card(dados, mes=10, ano=2026)
         assert "Contabilizadas pela liga" in html
-        assert "Liga do banco" not in html
+        assert "Liga Help" not in html
 
 
 # ── Sub-aba "Reconquistas" ──────────────────────────────────────────
