@@ -151,11 +151,12 @@ Regras:
   `v_contratos_dashboard.id` (PK), `v_pagamentos_online_efetivo.proposta`
   (PK), `v_reconquista.co_adesao` (UNIQUE), `consultores.id` (PK),
   `consultor_vigencia.id` (PK), `supervisor_vigencia.id` (PK).
-  `v_reconquista_liga.co_adesao`, `v_reconquista_promessa.co_adesao` e
-  `v_reconquista_elegivel.co_adesao` são únicos **só por período**
-  (UNIQUE `(periodo_id, co_adesao)`): o keyset por `co_adesao` só vale
-  com `.eq("ano")` + `.eq("mes")` (`_liga_periodo`, `_promessa_periodo`,
-  `_carteira_periodo`). Leitura de vários períodos é período a período,
+  `v_reconquista_liga.co_adesao`, `v_reconquista_promessa.co_adesao`,
+  `v_reconquista_elegivel.co_adesao` e `v_reconquista_extrator.co_adesao`
+  são únicos **só por período** (UNIQUE `(periodo_id, co_adesao)`): o
+  keyset por `co_adesao` só vale com `.eq("ano")` + `.eq("mes")`
+  (`_liga_periodo`, `_promessa_periodo`, `_carteira_periodo`,
+  `_extrator_periodo`). Leitura de vários períodos é período a período,
   como `_liga_desde` / `_promessa_desde` (badges da Promessa Diária e da
   Carteira Elegível).
 - **Loader sob demanda:** `carregar_carteira_elegivel` não entra em

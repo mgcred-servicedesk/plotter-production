@@ -1510,7 +1510,7 @@ indicador por vez. Nenhum indicador mistura fontes no mesmo mês.
 | ≤ 08/2026 | Export, status `EFETIVADA`, defasagem de 1 mês | Export, status `PROMESSA`, defasagem de 1 mês | Export |
 | 09/2026 | [Liga](#liga--apuração-oficial-a-partir-de-092026) | [Promessa Diária](#promessa-diária--promessas-a-partir-de-092026-v3) | Export (Por Loja / Detalhamento) |
 | 10/2026 | Liga | Promessa Diária (mês de `dt_promessa`) | [Carteira Elegível](#carteira-elegível--lista-de-trabalho-a-partir-de-102026) |
-| ≥ 11/2026 | Liga | Promessa Diária [pela maciça M+1](#período-pela-maciça-a-partir-de-112026) | Carteira Elegível |
+| ≥ 11/2026 | [Extrator de Reconquistas](#extrator-de-reconquistas--efetivadas-a-partir-de-112026) (a liga vira métrica própria) | Promessa Diária [pela maciça M+1](#período-pela-maciça-a-partir-de-112026) | Carteira Elegível |
 
 Fora dessa tabela, só analítico, sem entrar em KPI nem acelerador:
 [Fim de relacionamento — Liga](#fim-de-relacionamento--liga-analítico-migration-143),
@@ -1523,6 +1523,85 @@ leitura pela view `v_reconquista`. Loader: `carregar_reconquista(mes, ano)`.
 **Deixou de ser importado em 10/2026**, mas a tabela e o loader continuam:
 os meses ≤ 08/2026 ainda saem dele. As regras próprias do export estão em
 [Regras do export (apurações até 08/2026)](#regras-do-export-apurações-até-082026).
+
+### Extrator de Reconquistas — Efetivadas a partir de 11/2026
+
+**Decisão de 08/12/2026.** A partir da apuração de **11/2026** as
+**Efetivadas** (card e acelerador) são os clientes **ELEGÍVEIS** do
+*Extrator de Reconquistas* do banco. A liga continua sendo importada,
+como **métrica própria**: linha "Liga do banco: N contabilizadas" no card
+e sub-aba *Liga*. As duas não se somam. 09–10/2026 seguem pela liga.
+
+| | |
+|---|---|
+| Vigência | `_EXTRATOR_INICIO = (2026, 11)` em `kpis/reconquista.py`; teste: `extrator_vigente(mes, ano)` |
+| Granularidade | 1 linha por cliente reconquistado (`co_adesao` = ADE), **por período**. ADE única por período |
+| Período | "Mês da reconquista" do arquivo (AAAAMM da maciça em que a reconquista caiu): 202611 = Maciça 05/10 a 04/11 = apuração 11/2026. **Sem defasagem** |
+| Import (angry-man ≥ 1.7.0) | Card "Reconquista — Extrator de Reconquistas", **com período obrigatório** e **dois arquivos**: o extrator e o Extrator Geral do mesmo mês |
+| Tabela / view / RPC | `reconquista_extrator` / `v_reconquista_extrator` / `fn_importar_reconquista_extrator(p_periodo_id, p_rows)` (migration 162; Edge Function `reconquista-rpc` v15) |
+| Helpers | `extrator_vigente`, `totais_extrator`, `efetivadas_por_consultor_extrator`, `reconquistas_por_loja` (`kpis/reconquista.py`) |
+
+**Regra de contagem:** Efetivadas = linhas com `elegivel = true` no
+período. A linha NÃO ELEGÍVEL fica guardada e aparece no analítico, fora
+da conta. **Nível de atribuição** (N1 a N4) é **só informativo**: não muda
+a conta nem a atribuição (decisão do usuário).
+
+**Chave = ADE, nunca a matrícula (LGPD).** O extrator só traz a
+`Matrícula`. O importador traduz matrícula → ADE **em memória** com o
+Extrator Geral do mesmo mês (`nu_matricula` + `co_adesao`) e envia só a
+ADE. A RPC recusa qualquer chave fora da lista fechada, inclusive
+`nu_matricula`. Matrícula sem ADE no Geral, com mais de uma ADE, ou duas
+matrículas na mesma ADE **recusam o arquivo inteiro**: reconquista sem
+ADE ficaria fora da conta. Hash da matrícula foi considerado e
+descartado quando o Geral se mostrou suficiente (261/261 em 11/2026).
+
+**Atribuição:** loja pelo `cod_bmg` (prefixo da coluna `Loja`) com
+sucessora; consultor pelo nome **igual sem diferença de caixa** + loja
+(critério da 143, não `ILIKE`). Se a resolução falha, a view usa o texto
+do arquivo (`consultor_identificado = false`).
+
+**Acelerador:** a parcela de Reconquista passa a ser
+`efetivadas_por_consultor_extrator` (supervisor tratado por
+`montar_acelerador_por_consultor`, como antes). Liga ausente **não**
+bloqueia mais o acelerador; extrator ausente bloqueia.
+
+**Extrator ausente ou com erro não vira número.**
+`totais["extrator_status"]`:
+
+| Valor | Quando |
+|---|---|
+| `EXTRATOR_FORA` | Apuração anterior a 11/2026; vale a liga |
+| `EXTRATOR_OK` | Período importado |
+| `EXTRATOR_NAO_IMPORTADA` | Período sem nenhuma linha, decidido **antes do RLS** |
+| `EXTRATOR_ERRO` | Falha ao ler a view |
+
+Nos dois últimos o card mostra "—" e um aviso, sem faixa nem quebra do
+acelerador. **A liga não entra no lugar.** Período importado que o RLS
+esvazia é `EXTRATOR_OK` com 0.
+
+`totais["liga_efetivadas"]` (só ≥ 11/2026): contagem `qtde = 1` da liga
+com `LIGA_OK`, senão `None` (a linha do card diz "não importada" ou
+"indisponível").
+
+**Sub-aba "Reconquistas"** (≥ 11/2026, primeira e padrão): métricas
+(elegíveis, não elegíveis, sem consultor identificado), quebra por loja,
+detalhe com filtros Elegibilidade (abre em *Elegíveis*), Loja, Consultor
+e Nível de atribuição, e CSV.
+
+**Badges** "Efetivada" (Promessa Diária) e "Efetivado" (Carteira) **seguem
+pela liga** (decisão do usuário).
+
+**Primeiro arquivo (11/2026, cruzado em 08/12/2026):**
+- 261 linhas, 260 elegíveis; 44 lojas, 96 consultores; "Mês da
+  reconquista" 202611 em todas. Janela da promessa: 257 na maciça
+  202611, 3 na 202612, 1 na 202610.
+- Liga de 11/2026: 190 contabilizadas, 188 delas no extrator; **43** das
+  261 estão na liga com `qtde = 0`; 27 não aparecem em nenhuma fonte.
+- **6** das 261 já tinham sido contadas na liga de **09/2026**. Cada mês
+  segue a sua fonte: contam nos dois meses, **sem sinalização**
+  (decisão do usuário: a liga tem a métrica dela).
+- 157 vêm de promessas do período 10/2026 e 13 do 11/2026 (as 13 com
+  `status_cliente_atual = RECONQUISTA` na Promessa Diária).
 
 ### Liga — apuração oficial a partir de 09/2026
 

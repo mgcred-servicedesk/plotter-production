@@ -27,6 +27,9 @@ from src.config.settings import PACK_LABEL_AGREGADO
 from src.dashboard.kpis.gerais import avaliar_regra_mix, projetar_regra_mix
 from src.dashboard.kpis.reconquista import (
     CONSIGNAVEL_ERRO,
+    EXTRATOR_ERRO,
+    EXTRATOR_FORA,
+    EXTRATOR_NAO_IMPORTADA,
     LIGA_ERRO,
     LIGA_FORA,
     LIGA_NAO_IMPORTADA,
@@ -1082,6 +1085,25 @@ def _sub_promessas_v3(totais: Dict) -> str:
     return "<br>".join(linhas)
 
 
+def _texto_liga_secundaria(totais: Dict) -> str:
+    """Linha "Liga do banco" do card de Efetivadas (>= 11/2026).
+
+    A liga continua importada como metrica propria: mostra a contagem
+    `qtde = 1` quando ha liga do periodo; senao diz por que nao ha
+    numero (nunca 0 no lugar de "nao importada"). Sem virgula literal:
+    `_card_contexto` troca "," por "." no card inteiro.
+    """
+    status = totais.get("liga_status", LIGA_FORA)
+    if status == LIGA_NAO_IMPORTADA:
+        return "Liga do banco: não importada"
+    if status == LIGA_ERRO:
+        return "Liga do banco: indisponível"
+    n = totais.get("liga_efetivadas")
+    if n is None:
+        return "Liga do banco: indisponível"
+    return f"Liga do banco: {int(n):,} contabilizadas"
+
+
 def render_cards_reconquista(
     dados: Optional[Dict],
     mes: int,
@@ -1114,6 +1136,21 @@ def render_cards_reconquista(
     em_liga = liga_status != LIGA_FORA
     liga_sem_dado = liga_status in (LIGA_NAO_IMPORTADA, LIGA_ERRO)
     apur_label = f"{_MESES_RECONQ.get(mes, '?')}/{ano}"
+
+    # Extrator de Reconquistas (>= 11/2026): Efetivadas = elegiveis do
+    # extrator do banco; a liga vira linha secundaria do card. Sem import
+    # ou com erro: "—" e sem faixa do acelerador — a liga NAO entra no
+    # lugar. Chave ausente => FORA (regime da liga/export intocado).
+    extrator_status = totais.get("extrator_status", EXTRATOR_FORA)
+    em_extrator = extrator_status != EXTRATOR_FORA
+    extrator_sem_dado = extrator_status in (
+        EXTRATOR_NAO_IMPORTADA, EXTRATOR_ERRO,
+    )
+    # A parcela de Reconquista do acelerador: extrator a partir de
+    # 11/2026, liga antes.
+    efetivadas_sem_dado = (
+        extrator_sem_dado if em_extrator else liga_sem_dado
+    )
     apur_mm_aaaa = f"{mes:02d}/{ano}"
 
     # Promessa Diaria (V3, >= 09/2026): Promessas = elegiveis do arquivo
@@ -1143,7 +1180,25 @@ def render_cards_reconquista(
 
     st.markdown("---")
     st.markdown("### 🎯 Reconquista")
-    if em_liga:
+    if em_extrator:
+        st.caption(
+            f"Apuração {apur_label} · **Efetivadas** = reconquistas "
+            f"elegíveis do Extrator de Reconquistas (banco) de "
+            f"{apur_label} · {caption_prom}"
+        )
+        if extrator_status == EXTRATOR_NAO_IMPORTADA:
+            st.warning(
+                f"Extrator de Reconquistas de {apur_label} ainda não "
+                f"importado — sem Efetivadas nem faixa do acelerador até "
+                f"o upload no importador."
+            )
+        elif extrator_status == EXTRATOR_ERRO:
+            st.error(
+                f"Não foi possível carregar o Extrator de Reconquistas de "
+                f"{apur_label} — Efetivadas e faixa do acelerador "
+                f"indisponíveis."
+            )
+    elif em_liga:
         st.caption(
             f"Apuração {apur_label} · **Efetivadas** = contabilizadas "
             f"pela liga (banco) em {apur_label} · {caption_prom}"
@@ -1253,7 +1308,28 @@ def render_cards_reconquista(
     else:
         var_prom_html = '<span style="color: var(--mg-text-subtle);">— vs período ant.</span>'
 
-    if liga_sem_dado:
+    if extrator_sem_dado:
+        card_efet = _card_contexto(
+            "✅ Efetivadas",
+            "—",
+            (
+                "Extrator de Reconquistas não importado"
+                if extrator_status == EXTRATOR_NAO_IMPORTADA
+                else "Falha ao carregar o Extrator de Reconquistas"
+            )
+            + f'<br><span style="color: var(--mg-text-subtle);">{apur_label}</span>',
+        )
+    elif em_extrator:
+        card_efet = _card_contexto(
+            "✅ Efetivadas",
+            f"{efet:,}",
+            (
+                f'Reconquistas elegíveis · {apur_label}'
+                f'<br><span style="color: var(--mg-text-subtle);">'
+                f'{_texto_liga_secundaria(totais)}</span>'
+            ),
+        )
+    elif liga_sem_dado:
         card_efet = _card_contexto(
             "✅ Efetivadas",
             "—",
@@ -1327,7 +1403,8 @@ def render_cards_reconquista(
     # logo abaixo). Sem vírgula literal no texto — `_card_contexto`
     # troca "," por "." no card inteiro (separador de milhar BR).
     acelerador_txt = (
-        "—" if liga_sem_dado or consignavel_erro else f"{acelerador:,}"
+        "—" if efetivadas_sem_dado or consignavel_erro
+        else f"{acelerador:,}"
     )
     if consignavel_erro:
         card_consignavel = _card_contexto(

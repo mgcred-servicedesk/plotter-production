@@ -43,6 +43,9 @@ from src.dashboard.kpis.reconquista import (
     CARTEIRA_NAO_IMPORTADA,
     CONSIGNAVEL_ERRO,
     carteira_elegivel_vigente,
+    EXTRATOR_ERRO,
+    EXTRATOR_FORA,
+    EXTRATOR_NAO_IMPORTADA,
     LIGA_ERRO,
     LIGA_FORA,
     LIGA_NAO_IMPORTADA,
@@ -107,11 +110,13 @@ _ICONES_ANALITICOS = {
     "Distribuicao de Produtos": "pie_chart",
 }
 
-# Ordem = ordem da sub-nav. "Promessa Diária" so entra nas options
-# com a Promessa V3 vigente (>= 09/2026); "Carteira Elegível" (>= 10/2026)
+# Ordem = ordem da sub-nav. "Reconquistas" (Extrator, >= 11/2026) so
+# entra com o extrator vigente e vira a sub-aba padrao. "Promessa
+# Diária" so entra nas options com a Promessa V3 vigente (>= 09/2026); "Carteira Elegível" (>= 10/2026)
 # SUBSTITUI "Por Loja" e "Detalhamento", que leem o export antigo (nao
 # mais importado) — ver `_render_reconquista`.
 _ICONES_RECONQUISTA = {
+    "Reconquistas": "military_tech",
     "Liga": "verified",
     "Promessa Diária": "handshake",
     "Carteira Elegível": "assignment",
@@ -1121,6 +1126,7 @@ def _render_reconquista_liga(
     liga: pd.DataFrame,
     liga_status: str,
     mes_label: str,
+    em_extrator: bool = False,
 ) -> None:
     """Analitico da liga — a apuracao oficial do banco no mes selecionado.
 
@@ -1177,11 +1183,16 @@ def _render_reconquista_liga(
         df_f = df_f[df_f["consultor"] == filt_cons]
 
     n_contab = int(df["_contab"].sum())
+    papel = (
+        "métrica própria do banco; as Efetivadas dos KPIs vêm do "
+        "Extrator de Reconquistas."
+        if em_extrator
+        else "é o número das Efetivadas nos KPIs."
+    )
     st.caption(
         f"{formatar_numero(len(df_f))} de {formatar_numero(len(df))} "
         f"propostas da liga de **{mes_label}** (após filtros) · "
-        f"{formatar_numero(n_contab)} contabilizadas pelo banco — é o "
-        f"número das Efetivadas nos KPIs."
+        f"{formatar_numero(n_contab)} contabilizadas pelo banco — {papel}"
     )
 
     cols = [
@@ -1205,6 +1216,147 @@ def _render_reconquista_liga(
         df_view,
         f"reconquista_liga_{mes_label.replace('/', '-')}",
         "exp_rec_liga",
+    )
+
+
+_EXT_ELEG_OPCOES = ["Elegíveis", "Não elegíveis", "Todas"]
+
+
+def _render_reconquista_extrator(reconquista: dict, mes_label: str) -> None:
+    """Analitico do Extrator de Reconquistas — Efetivadas >= 11/2026.
+
+    Metricas do escopo (as mesmas do card), quebra por loja e detalhe
+    com filtros. A quebra e as metricas ignoram os filtros do detalhe;
+    o filtro "Elegibilidade" abre em *Elegíveis* (o numero do card).
+    """
+    totais = reconquista.get("totais") or {}
+    status = totais.get("extrator_status", EXTRATOR_FORA)
+    if status == EXTRATOR_FORA:
+        st.info(
+            "O Extrator de Reconquistas é a fonte das Efetivadas a partir "
+            f"de 11/2026. Para {mes_label} vale a liga."
+        )
+        return
+    if status == EXTRATOR_NAO_IMPORTADA:
+        st.warning(f"Extrator de Reconquistas de {mes_label} ainda não importado.")
+        return
+    if status == EXTRATOR_ERRO:
+        st.error(
+            f"Não foi possível carregar o Extrator de Reconquistas de {mes_label}."
+        )
+        return
+    df = reconquista.get("extrator")
+    if df is None or df.empty:
+        st.info(f"Sem reconquistas de {mes_label} no seu escopo.")
+        return
+
+    eleg = df["elegivel"].eq(True)
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.metric(
+            "Reconquistas elegíveis", formatar_numero(int(eleg.sum())),
+            help="Número das Efetivadas no card e no acelerador.",
+        )
+    with c2:
+        st.metric(
+            "Não elegíveis", formatar_numero(int((~eleg).sum())),
+            help="Listadas pelo banco, fora da conta.",
+        )
+    with c3:
+        st.metric(
+            "Sem consultor identificado",
+            formatar_numero(
+                int((~df["consultor_identificado"].eq(True)).sum())
+                if "consultor_identificado" in df.columns else 0
+            ),
+            help=(
+                "O nome do arquivo não casou com o cadastro da loja; "
+                "a linha mostra o nome do arquivo."
+            ),
+        )
+
+    st.markdown("**Por loja**")
+    por_loja = reconquista.get("extrator_por_loja")
+    if por_loja is not None and not por_loja.empty:
+        view_loja = por_loja.rename(columns={
+            "regiao": "Regiao", "loja": "Loja",
+            "reconquistas": "Reconquistas", "nao_elegiveis": "Não elegíveis",
+        })
+        exibir_tabela(view_loja, paginacao=50, key="rec_ext_loja")
+        _exportar_csv(
+            view_loja,
+            f"reconquistas_por_loja_{mes_label.replace('/', '-')}",
+            "exp_rec_ext_loja",
+        )
+
+    st.markdown("**Detalhe**")
+    df = df.assign(
+        elegibilidade=eleg.map({True: "Elegível", False: "Não elegível"})
+    )
+    c1, c2, c3, c4 = st.columns(4)
+    with c1:
+        filt_eleg = st.selectbox(
+            "Elegibilidade", _EXT_ELEG_OPCOES, key="rec_ext_eleg",
+        )
+    with c2:
+        filt_lojas = st.multiselect(
+            "Loja", _opcoes_coluna(df, "loja"), key="rec_ext_lojas",
+            placeholder="Todas",
+        )
+    with c3:
+        filt_cons = st.selectbox(
+            "Consultor", ["Todos"] + _opcoes_coluna(df, "consultor"),
+            key="rec_ext_cons",
+        )
+    with c4:
+        filt_nivel = st.multiselect(
+            "Nível de atribuição", _opcoes_coluna(df, "nivel_atribuicao"),
+            key="rec_ext_nivel", placeholder="Todos",
+        )
+
+    df_f = df
+    if filt_eleg == "Elegíveis":
+        df_f = df_f[df_f["elegivel"].eq(True)]
+    elif filt_eleg == "Não elegíveis":
+        df_f = df_f[~df_f["elegivel"].eq(True)]
+    if filt_lojas:
+        df_f = df_f[df_f["loja"].isin(filt_lojas)]
+    if filt_cons != "Todos":
+        df_f = df_f[df_f["consultor"] == filt_cons]
+    if filt_nivel:
+        df_f = df_f[df_f["nivel_atribuicao"].isin(filt_nivel)]
+
+    st.caption(
+        f"{formatar_numero(len(df_f))} de {formatar_numero(len(df))} "
+        f"reconquistas do Extrator de **{mes_label}** (após filtros). "
+        "Nível de atribuição é informativo: não muda a conta."
+    )
+    cols = [
+        "co_adesao", "elegibilidade", "loja", "regiao", "consultor",
+        "dt_promessa", "origem", "janela_promessa", "canal_promessa",
+        "nivel_atribuicao",
+    ]
+    df_view = (
+        df_f.sort_values(["loja", "consultor", "co_adesao"])
+        [[c for c in cols if c in df_f.columns]]
+        .rename(columns={
+            "co_adesao": "Cod ADE",
+            "elegibilidade": "Elegibilidade",
+            "loja": "Loja",
+            "regiao": "Regiao",
+            "consultor": "Consultor",
+            "dt_promessa": "Data Promessa",
+            "origem": "Origem",
+            "janela_promessa": "Janela da Promessa",
+            "canal_promessa": "Canal",
+            "nivel_atribuicao": "Nível de Atribuição",
+        })
+    )
+    exibir_tabela(df_view, paginacao=100, key="rec_ext_tabela")
+    _exportar_csv(
+        df_view,
+        f"reconquistas_{mes_label.replace('/', '-')}",
+        "exp_rec_ext",
     )
 
 
@@ -2104,6 +2256,11 @@ def _render_reconquista(reconquista: dict | None):
     `dt_promessa` ate 10/2026; maciça vigente a partir de 11/2026, com o
     rotulo "Maciça AAAAMM" no caption e na sub-nav).
 
+    Extrator de Reconquistas (>= 11/2026, `extrator_status !=
+    EXTRATOR_FORA`): a sub-aba "Reconquistas" entra antes de Liga e vira
+    a padrao — e a fonte das Efetivadas. A liga continua como sub-aba,
+    como metrica propria do banco.
+
     Carteira Elegivel (>= 10/2026, `carteira_elegivel_vigente`): a
     sub-aba "Carteira Elegível" SUBSTITUI Por Loja e Detalhamento — o
     export deixou de ser importado (decisao do usuario, 16/10/2026). Os
@@ -2138,7 +2295,23 @@ def _render_reconquista(reconquista: dict | None):
 
     ref_label = f"{ref_mes:02d}/{ref_ano}" if ref_mes else "—"
     apur_label = f"{apur_mes:02d}/{apur_ano}" if apur_mes else "—"
-    if em_liga:
+    # Extrator de Reconquistas (>= 11/2026): fonte das Efetivadas; a
+    # liga segue como sub-aba propria.
+    extrator_status = totais.get("extrator_status", EXTRATOR_FORA)
+    em_extrator = extrator_status != EXTRATOR_FORA
+    if em_extrator:
+        if extrator_status in (EXTRATOR_NAO_IMPORTADA, EXTRATOR_ERRO):
+            efet_txt = "Extrator de Reconquistas não disponível"
+        else:
+            efet_txt = (
+                f"{totais.get('efetivadas', 0)} reconquistas elegíveis "
+                f"(Extrator)"
+            )
+        st.caption(
+            f"**KPIs acima** — apuração {apur_label} · Efetivadas: "
+            f"{efet_txt} · {_texto_promessas_caption(totais, ref_label)}"
+        )
+    elif em_liga:
         if liga_status in (LIGA_NAO_IMPORTADA, LIGA_ERRO):
             efet_txt = "liga não disponível"
         else:
@@ -2185,6 +2358,7 @@ def _render_reconquista(reconquista: dict | None):
     # render_tab_analiticos): sac.tabs esconde o que nao cabe. O rotulo
     # carrega o recorte de cada sub-aba.
     _periodo_sub = {
+        "Reconquistas": apur_label,
         "Liga": apur_label,
         # >= 11/2026 a Promessa Diaria conta pela maciça, nao pelo mes.
         "Promessa Diária": rotulo_promessa_macica(totais) or apur_label,
@@ -2200,7 +2374,8 @@ def _render_reconquista(reconquista: dict | None):
     # fora das options.
     opcoes_sub = [
         r for r in _ICONES_RECONQUISTA
-        if (r != "Promessa Diária" or em_promessa_v3)
+        if (r != "Reconquistas" or em_extrator)
+        and (r != "Promessa Diária" or em_promessa_v3)
         and (r != "Carteira Elegível" or em_carteira)
         and (r != "Fim de relacionamento — Liga" or tem_periodo)
         and (r not in _SUB_EXPORT or not em_carteira)
@@ -2209,7 +2384,8 @@ def _render_reconquista(reconquista: dict | None):
         "Sub-navegacao de Reconquista",
         options=opcoes_sub,
         default=(
-            "Liga" if em_liga
+            "Reconquistas" if em_extrator
+            else "Liga" if em_liga
             else "Por Loja" if "Por Loja" in opcoes_sub
             else opcoes_sub[0]
         ),
@@ -2221,8 +2397,10 @@ def _render_reconquista(reconquista: dict | None):
         key="nav_reconquista",
     )
 
-    if menu == "Liga":
-        _render_reconquista_liga(liga, liga_status, apur_label)
+    if menu == "Reconquistas":
+        _render_reconquista_extrator(reconquista, apur_label)
+    elif menu == "Liga":
+        _render_reconquista_liga(liga, liga_status, apur_label, em_extrator)
     elif menu == "Promessa Diária":
         _render_reconquista_promessa(reconquista)
     elif menu == "Carteira Elegível":

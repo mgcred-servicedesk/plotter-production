@@ -101,6 +101,21 @@ LIGA_OK = "ok"                        # liga do periodo importada
 LIGA_NAO_IMPORTADA = "nao_importada"  # periodo sem linhas na liga
 LIGA_ERRO = "erro"                    # falha ao ler a liga
 
+# Primeira apuracao (ano, mes) em que as Efetivadas saem do EXTRATOR DE
+# RECONQUISTAS do banco (tabela `reconquista_extrator`, migration 162;
+# decisao de 08/12/2026): elegiveis do periodo = "Mes da reconquista". A
+# liga continua importada, como metrica propria (linha secundaria do
+# card e sub-aba "Liga"), e deixa de alimentar o card e o acelerador.
+_EXTRATOR_INICIO = (2026, 11)
+
+# Estados do extrator (`extrator_status`), analogos aos LIGA_*.
+# NAO_IMPORTADA/ERRO => card "—" + aviso e nenhuma faixa do acelerador;
+# nunca 0 e nunca o numero da liga.
+EXTRATOR_FORA = "fora"                    # apuracao < 11/2026: liga
+EXTRATOR_OK = "ok"                        # periodo importado
+EXTRATOR_NAO_IMPORTADA = "nao_importada"  # periodo sem linhas (pre-RLS)
+EXTRATOR_ERRO = "erro"                    # falha ao ler o extrator
+
 # Primeira apuracao (ano, mes) com Promessas V3 (arquivo Promessa
 # Diaria, tabela `reconquista_promessa`, migration 137). Constante
 # propria de proposito: coincide hoje com `_LIGA_INICIO`, mas e outra
@@ -500,6 +515,97 @@ def efetivadas_por_consultor_liga(liga: pd.DataFrame) -> pd.DataFrame:
         .size()
         .reset_index(name="efetivadas")
     )
+
+
+# ══════════════════════════════════════════════════════
+# Extrator de Reconquistas (Efetivadas a partir de 11/2026)
+#
+# Arquivo do banco, 1 linha por cliente reconquistado (`co_adesao` = ADE,
+# traduzida da matricula no import) por periodo = "Mes da reconquista".
+# Fonte: view `v_reconquista_extrator` (migration 162). Efetivadas =
+# linhas `elegivel = true` do periodo; NAO ELEGIVEL fica so no analitico.
+# "Nivel de atribuicao" e informativo (decisao do usuario): nao muda a
+# conta nem a atribuicao. Ver docs/agents/business-rules.md.
+# ══════════════════════════════════════════════════════
+
+
+def extrator_vigente(mes: int, ano: int) -> bool:
+    """As Efetivadas de (mes, ano) saem do Extrator de Reconquistas?
+
+    Corte por data, como `liga_vigente`. Antes de 11/2026 vale a liga
+    (09-10/2026) ou o export (<= 08/2026).
+    """
+    return (ano, mes) >= _EXTRATOR_INICIO
+
+
+def _mask_elegivel_extrator(df: pd.DataFrame) -> pd.Series:
+    """`elegivel == True` (derivado na RPC). Nulo nao conta."""
+    return df["elegivel"].eq(True)
+
+
+def totais_extrator(df: pd.DataFrame) -> Dict:
+    """Contagem do extrator do periodo (frame ja pos-RLS).
+
+    `efetivadas` e o indicador (card e acelerador); `extrator_listadas` /
+    `extrator_nao_elegiveis` sao contexto do card.
+    """
+    if df is None or df.empty:
+        return {
+            "efetivadas": 0, "extrator_listadas": 0,
+            "extrator_nao_elegiveis": 0,
+        }
+    efet = int(_mask_elegivel_extrator(df).sum())
+    return {
+        "efetivadas": efet,
+        "extrator_listadas": len(df),
+        "extrator_nao_elegiveis": len(df) - efet,
+    }
+
+
+def efetivadas_por_consultor_extrator(df: pd.DataFrame) -> pd.DataFrame:
+    """`(consultor, efetivadas)` do extrator — so elegiveis.
+
+    Mesmo formato de `efetivadas_por_consultor_liga`: entra no
+    acelerador no lugar dela a partir de 11/2026. O consultor e o do
+    arquivo (resolvido no cadastro quando possivel, pela view); a
+    exclusao de supervisor acontece em `montar_acelerador_por_consultor`.
+    """
+    cols = ["consultor", "efetivadas"]
+    if df is None or df.empty or "consultor" not in df.columns:
+        return pd.DataFrame(columns=cols)
+    eleg = df[_mask_elegivel_extrator(df)]
+    if eleg.empty:
+        return pd.DataFrame(columns=cols)
+    return (
+        eleg.groupby("consultor", dropna=False)
+        .size()
+        .reset_index(name="efetivadas")
+    )
+
+
+def reconquistas_por_loja(df: pd.DataFrame) -> pd.DataFrame:
+    """Quebra por regiao/loja do extrator: elegiveis e nao elegiveis.
+
+    Ordem: mais reconquistas primeiro, depois loja. Frame vazio -> vazio
+    com as colunas.
+    """
+    cols = ["regiao", "loja", "reconquistas", "nao_elegiveis"]
+    if df is None or df.empty:
+        return pd.DataFrame(columns=cols)
+    tmp = df.assign(
+        _eleg=_mask_elegivel_extrator(df).astype(int),
+        regiao=df["regiao"].fillna("(sem região)")
+        if "regiao" in df.columns else "(sem região)",
+    )
+    tmp["_nao"] = 1 - tmp["_eleg"]
+    out = (
+        tmp.groupby(["regiao", "loja"], dropna=False)
+        .agg(reconquistas=("_eleg", "sum"), nao_elegiveis=("_nao", "sum"))
+        .reset_index()
+        .sort_values(["reconquistas", "loja"], ascending=[False, True])
+        .reset_index(drop=True)
+    )
+    return out[cols]
 
 
 # ══════════════════════════════════════════════════════

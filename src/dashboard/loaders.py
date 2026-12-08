@@ -58,6 +58,10 @@ from src.dashboard.kpis.reconquista import (  # noqa: F401
     CONSIGNAVEL_ERRO,
     CONSIGNAVEL_FORA,
     CONSIGNAVEL_OK,
+    EXTRATOR_ERRO,
+    EXTRATOR_FORA,
+    EXTRATOR_NAO_IMPORTADA,
+    EXTRATOR_OK,
     LIGA_ERRO,
     LIGA_FORA,
     LIGA_NAO_IMPORTADA,
@@ -93,7 +97,9 @@ from src.dashboard.kpis.reconquista import (  # noqa: F401
     carteira_por_consultor,
     carteira_por_dimensao,
     carteira_por_loja,
+    efetivadas_por_consultor_extrator,
     efetivadas_por_consultor_liga,
+    extrator_vigente,
     liga_vigente,
     macica_do_periodo,
     marcar_efetivada,
@@ -103,7 +109,9 @@ from src.dashboard.kpis.reconquista import (  # noqa: F401
     promessa_v3_vigente,
     promessas_por_consultor,
     promessas_por_loja,
+    reconquistas_por_loja,
     totais_carteira,
+    totais_extrator,
     totais_liga,
     totais_promessa,
 )
@@ -2854,6 +2862,33 @@ def _liga_periodo(mes: int, ano: int) -> pd.DataFrame:
 
 
 @st.cache_data(ttl=600)
+def _extrator_periodo(mes: int, ano: int) -> pd.DataFrame:
+    """Extrator de Reconquistas (migration 162) de UM periodo — GLOBAL,
+    sem RLS. TTL 10min.
+
+    Mesmo contrato de `_liga_periodo`: o recorte por perfil e do
+    consumidor, e falha de I/O LEVANTA (`st.cache_data` nao guarda
+    excecao) — `carregar_reconquista` a transforma em `EXTRATOR_ERRO`,
+    nunca em zero. Keyset por ``co_adesao``, UNICO por periodo
+    (uq_reconquista_extrator_periodo_adesao).
+    """
+    return pd.DataFrame(
+        _paginar_keyset(
+            lambda limite: (
+                _sb()
+                .from_("v_reconquista_extrator")
+                .select("*")
+                .eq("ano", ano)
+                .eq("mes", mes)
+                .order("co_adesao")
+                .limit(limite)
+            ),
+            "co_adesao",
+        )
+    )
+
+
+@st.cache_data(ttl=600)
 def _promessa_periodo(mes: int, ano: int) -> pd.DataFrame:
     """Promessa Diaria (V3, migration 137) de UM periodo — GLOBAL, sem
     RLS. TTL 10min.
@@ -3509,9 +3544,20 @@ def carregar_reconquista(mes: int, ano: int) -> Dict:
     montada sem excluir supervisores. Supervisor conta na loja.
     `totais["efetivadas"]`, liga e acelerador nao mudam.
 
+    EXTRATOR (>= 11/2026, migration 162): `totais["efetivadas"]` passa a
+    ser a contagem `elegivel = true` do Extrator de Reconquistas do
+    proprio (mes, ano) e alimenta o card e o acelerador (por consultor:
+    `efetivadas_por_consultor_extrator`). `totais["extrator_status"]` e
+    EXTRATOR_FORA / OK / NAO_IMPORTADA / ERRO; nos dois ultimos nao ha
+    numero nem faixa (a UI avisa) e a liga NAO entra no lugar. A liga
+    segue lida como metrica secundaria: `totais["liga_efetivadas"]` (int
+    so com LIGA_OK, senao None). Chaves novas no dict: `extrator`
+    (pos-RLS) e `extrator_por_loja`.
+
     LIGA (>= 09/2026, migration 127): `totais["efetivadas"]` e a
     contagem `qtde = 1` da liga do proprio (mes, ano) — sem defasagem —
-    e alimenta o card e o acelerador. `totais["liga_status"]` e um de
+    e alimenta o card e o acelerador (so ate 10/2026; depois, ver
+    EXTRATOR). `totais["liga_status"]` e um de
     LIGA_FORA / LIGA_OK / LIGA_NAO_IMPORTADA / LIGA_ERRO; nos dois
     ultimos nao ha numero nem faixa (a UI avisa). Conversao/faixa CNC
     continuam calculadas sobre o export, mas a UI so as exibe fora da
@@ -3604,6 +3650,40 @@ def carregar_reconquista(mes: int, ano: int) -> Dict:
                 )
         totais.update(totais_liga(liga))
     totais["liga_status"] = liga_status
+
+    # Extrator de Reconquistas (>= 11/2026, migration 162): as Efetivadas
+    # passam a ser os ELEGIVEIS do extrator do periodo e sobrescrevem a
+    # contagem da liga, que vira metrica secundaria (`liga_efetivadas`:
+    # numero so com LIGA_OK, senao None — a UI diz o motivo pelo
+    # `liga_status`). Mesmo desenho de estados: vazio decidido ANTES do
+    # RLS; nao importado/erro NAO viram zero nem o numero da liga.
+    extrator = pd.DataFrame()
+    extrator_status = EXTRATOR_FORA
+    if extrator_vigente(mes, ano):
+        totais["liga_efetivadas"] = (
+            totais.get("efetivadas") if liga_status == LIGA_OK else None
+        )
+        try:
+            extrator_global = _extrator_periodo(mes, ano)
+        except Exception:
+            logger.exception(
+                "Falha ao carregar o Extrator de Reconquistas (%02d/%d)",
+                mes, ano,
+            )
+            extrator_status = EXTRATOR_ERRO
+        else:
+            if extrator_global.empty:
+                extrator_status = EXTRATOR_NAO_IMPORTADA
+            else:
+                extrator_status = EXTRATOR_OK
+                _filtra_ext = _filtro_rls_reconquista()
+                extrator = (
+                    _filtra_ext(extrator_global)
+                    if _filtra_ext is not None
+                    else extrator_global
+                )
+        totais.update(totais_extrator(extrator))
+    totais["extrator_status"] = extrator_status
 
     # Promessa Diaria (V3, >= 09/2026): `totais["promessas"]` passa a ser
     # a contagem de elegiveis do arquivo do banco no PROPRIO mes, sem
@@ -3800,9 +3880,26 @@ def carregar_reconquista(mes: int, ano: int) -> Dict:
     # Sem uma das parcelas (liga nao importada/erro, Cobranca
     # Consignavel com erro) tambem nao: a faixa sairia calculada com a
     # parcela = 0 — numero com cara de certo.
-    liga_sem_dado = liga_status in (LIGA_NAO_IMPORTADA, LIGA_ERRO)
+    # A partir de 11/2026 a parcela de Reconquista e o extrator: liga
+    # ausente nao bloqueia mais o acelerador, extrator ausente sim.
+    if extrator_status != EXTRATOR_FORA:
+        efetivadas_sem_dado = extrator_status in (
+            EXTRATOR_NAO_IMPORTADA, EXTRATOR_ERRO,
+        )
+        efet_por_consultor = (
+            efetivadas_por_consultor_extrator(extrator)
+            if extrator_status == EXTRATOR_OK
+            else None
+        )
+    else:
+        efetivadas_sem_dado = liga_status in (LIGA_NAO_IMPORTADA, LIGA_ERRO)
+        efet_por_consultor = (
+            efetivadas_por_consultor_liga(liga)
+            if liga_status == LIGA_OK
+            else None
+        )
     acelerador_sem_dado = (
-        liga_sem_dado or consignavel_status == CONSIGNAVEL_ERRO
+        efetivadas_sem_dado or consignavel_status == CONSIGNAVEL_ERRO
     )
     por_consultor = (
         montar_acelerador_por_consultor(
@@ -3813,11 +3910,7 @@ def carregar_reconquista(mes: int, ano: int) -> Dict:
             lambda qtds: faixas_acelerador_por_qtd(
                 qtds, mes, ano, carregar_faixa_acelerador
             ),
-            efetivadas_por_consultor=(
-                efetivadas_por_consultor_liga(liga)
-                if liga_status == LIGA_OK
-                else None
-            ),
+            efetivadas_por_consultor=efet_por_consultor,
         )
         if no_escopo and not acelerador_sem_dado
         else pd.DataFrame(columns=COLS_ACELERADOR)
@@ -3864,6 +3957,11 @@ def carregar_reconquista(mes: int, ano: int) -> Dict:
         # "Liga". Vazio fora da vigencia ou sem import; `liga_status`
         # em `totais` diz qual dos casos.
         "liga": liga,
+        # Extrator de Reconquistas do periodo (pos-RLS, elegiveis e nao
+        # elegiveis) e a quebra por loja — sub-aba "Reconquistas". Vazios
+        # fora de EXTRATOR_OK; `extrator_status` em `totais` diz o caso.
+        "extrator": extrator,
+        "extrator_por_loja": reconquistas_por_loja(extrator),
         # Promessa Diaria (V3) do periodo, pos-RLS e com o badge
         # (`efetivada`/`efetivada_ref`) — sub-aba "Promessa Diaria" e
         # quebras. Vazios fora de PROMESSA_OK; `promessa_status` em
@@ -4030,6 +4128,7 @@ CACHES_ATUALIZAR_DADOS = (
     _reconquista_todos,
     _reconquista_cache,
     _liga_periodo,
+    _extrator_periodo,
     _promessa_periodo,
     _carteira_periodo,
     _fim_relacionamento_liga_atual,
