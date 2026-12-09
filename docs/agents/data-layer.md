@@ -14,6 +14,7 @@ def _sb():
 | Objeto | Tipo | Uso |
 |---|---|---|
 | `v_contratos_dashboard` | view | contratos pagos com joins + flags já resolvidos + `created_at` (rótulo "Atualizado em" no status bar). Expõe também `valor_bruto`/`valor_liquido` (065, com `COALESCE` para `valor`) e `is_cobranca_consignavel`/`valor_consolidado` (067) — **nenhuma delas é NULL** |
+| `obter_contratos_pagos_json(p_mes, p_ano)` | RPC | pagos do período de `v_contratos_dashboard` num JSON único, com as colunas de `_COLS_CONTRATOS_PAGOS` (163). Fonte de `_fetch_contratos_pagos`: o keyset da view reexecutava os joins a cada página (~9 s/mês). Coluna nova no loader exige `CREATE OR REPLACE` da função — o loader **recusa** resposta sem a coluna (`RespostaContratosPagosIncompleta`) |
 | `v_contratos_cancelados` | view | contratos cancelados agregados |
 | `obter_cancelados_classificados(p_mes, p_ano)` | RPC | cancelados (30 dias) + coluna `classificacao` (redigitada/recuperada/liquido); matching por nome+categoria no banco (ver [business-rules.md](business-rules.md)) |
 | `obter_pontuacao_periodo(p_mes, p_ano)` | RPC | pontuação final por consultor/loja/região |
@@ -83,6 +84,11 @@ precisa dos snapshots pré-RLS. O progresso é reportado por callback
 `st.status`/`st.empty`; quem exibe decide o formato do rótulo.
 
 ### Exemplo — view (paginada por keyset)
+
+> Keyset numa view **pesada** paga os joins dela a cada página. Os
+> pagos do mês inteiro saem por `obter_contratos_pagos_json` (163); o
+> keyset de `v_contratos_dashboard` segue só em recortes pequenos com
+> filtro próprio (ex.: Cobrança Consignável).
 
 ```python
 all_data = _paginar_keyset(

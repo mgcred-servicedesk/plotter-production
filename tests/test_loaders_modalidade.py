@@ -2,13 +2,13 @@
 
 A modalidade e resolvida no banco (migration 135: versao mensal da
 tabela pelo mes de cadastro, com fallback) e so trafega pelos loaders.
-O que exige teste aqui e o transporte: a coluna precisa sair no
-``select`` da view de pagos e nas chaves das RPCs *_json de em analise
-e cancelados — e nao pode ser confundida com TIPO OPER. (Contrato
-Novo/Refin...), que e outro dado.
+O que exige teste aqui e o transporte: a coluna precisa sair na RPC
+de pagos (``obter_contratos_pagos_json``, 163) e nas chaves das RPCs
+*_json de em analise e cancelados — e nao pode ser confundida com TIPO
+OPER. (Contrato Novo/Refin...), que e outro dado.
 
-Nenhuma conexao e aberta: ``_sb``, ``carregar_periodo`` e
-``_paginar_keyset`` sao substituidos por fakes em memoria.
+Nenhuma conexao e aberta: ``_sb`` e ``_executar_rpc`` sao substituidos
+por fakes em memoria.
 """
 import pytest
 
@@ -22,40 +22,19 @@ class _Resposta:
 
 @pytest.fixture
 def pagos(monkeypatch):
-    """Roda _fetch_contratos_pagos sobre linhas fixas, guardando o select."""
-    capturado = {}
+    """Roda _fetch_contratos_pagos sobre linhas fixas (RPC da 163).
 
-    def paginar(montar, _cursor):
-        montar(10)  # executa o builder para capturar o select
-        return capturado["linhas"]
-
-    class _Builder:
-        def from_(self, _t):
-            return self
-
-        def select(self, colunas):
-            capturado["select"] = colunas
-            return self
-
-        def eq(self, *_a):
-            return self
-
-        def order(self, *_a):
-            return self
-
-        def limit(self, *_a):
-            return self
-
-    monkeypatch.setattr(loaders, "_sb", lambda: _Builder())
-    monkeypatch.setattr(
-        loaders, "carregar_periodo", lambda _m, _a: {"id": "per-10-2026"}
-    )
-    monkeypatch.setattr(loaders, "_paginar_keyset", paginar)
+    Cada linha parte de todas as colunas de ``_COLS_CONTRATOS_PAGOS``
+    (a RPC sempre traz o conjunto inteiro) e sobrescreve as do teste.
+    """
+    base = dict.fromkeys(loaders._COLS_CONTRATOS_PAGOS)
 
     def rodar(linhas):
-        capturado["linhas"] = linhas
-        df = loaders._fetch_contratos_pagos(10, 2026)
-        return df, capturado["select"]
+        completas = [{**base, **linha} for linha in linhas]
+        monkeypatch.setattr(
+            loaders, "_executar_rpc", lambda _nome, _params: completas
+        )
+        return loaders._fetch_contratos_pagos(10, 2026)
 
     return rodar
 
@@ -79,15 +58,21 @@ def rpc(monkeypatch):
 
 
 class TestPagos:
-    def test_select_da_view_pede_modalidade(self, pagos):
-        _, select = pagos([])
+    def test_rpc_sem_modalidade_e_recusada(self, monkeypatch):
+        """Pagos sem a chave nao viram MODALIDADE vazia: o loader levanta."""
+        linha = dict.fromkeys(loaders._COLS_CONTRATOS_PAGOS)
+        del linha["modalidade"]
+        monkeypatch.setattr(
+            loaders, "_executar_rpc", lambda _nome, _params: [linha]
+        )
 
-        colunas = select.split(",")
-        assert "modalidade" in colunas
-        assert "modalidade_fallback" in colunas
+        with pytest.raises(
+            loaders.RespostaContratosPagosIncompleta, match="modalidade"
+        ):
+            loaders._fetch_contratos_pagos(10, 2026)
 
     def test_modalidade_vira_coluna_propria_sem_tocar_tipo_oper(self, pagos):
-        df, _ = pagos(
+        df = pagos(
             [
                 {
                     "contrato_id": 1,

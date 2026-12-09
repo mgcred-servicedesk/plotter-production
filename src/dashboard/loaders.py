@@ -445,7 +445,7 @@ def carregar_contratos_pagos(
     mes: int,
     ano: int,
 ) -> pd.DataFrame:
-    """Carrega contratos pagos via view v_contratos_dashboard.
+    """Carrega contratos pagos (v_contratos_dashboard, via RPC _json).
 
     TTL real: 30min para mes corrente, 24h para historico.
     """
@@ -454,30 +454,44 @@ def carregar_contratos_pagos(
     return _contratos_pagos_historico(mes, ano)
 
 
-def _fetch_contratos_pagos(mes: int, ano: int) -> pd.DataFrame:
-    """Executa a query de contratos pagos sem cache."""
-    periodo = carregar_periodo(mes, ano)
-    if not periodo:
-        return pd.DataFrame()
+class RespostaContratosPagosIncompleta(RuntimeError):
+    """A RPC de pagos nao trouxe alguma coluna que o loader consome.
 
-    # select explicito (em vez de "*"): so as colunas consumidas pelo
-    # dashboard trafegam do PostgREST. "id" entra apenas como cursor da
-    # paginacao keyset (nao e mapeado para o DataFrame).
-    colunas = "id," + ",".join(_COLS_CONTRATOS_PAGOS)
-    all_data = _paginar_keyset(
-        lambda limite: (
-            _sb()
-            .from_("v_contratos_dashboard")
-            .select(colunas)
-            .eq("periodo_id", periodo["id"])
-            .order("id")
-            .limit(limite)
-        ),
-        "id",
+    Acontece quando ``_COLS_CONTRATOS_PAGOS`` ganha coluna nova e a
+    ``obter_contratos_pagos_json`` (migration 163) nao foi atualizada.
+    Levanta em vez de seguir com a coluna vazia: um KPI calculado sobre
+    coluna nula tem cara de numero certo. Excecao nao e cacheada pelo
+    ``st.cache_data``.
+    """
+
+
+def _fetch_contratos_pagos(mes: int, ano: int) -> pd.DataFrame:
+    """Executa a busca de contratos pagos sem cache.
+
+    Uma chamada a ``obter_contratos_pagos_json`` (migration 163) traz o
+    mes inteiro. Substitui a paginacao keyset da view: cada pagina de
+    1000 reexecutava a view inteira (~0,6 s de banco) e um mes custava
+    ~7 paginas, ~9 s do lado do cliente (medido em 09/12/2026). Mes sem
+    periodo cadastrado ou sem pago volta ``[]``.
+    """
+    all_data = (
+        _executar_rpc(
+            "obter_contratos_pagos_json",
+            {"p_mes": mes, "p_ano": ano},
+        )
+        or []
     )
 
     if not all_data:
         return pd.DataFrame()
+
+    faltando = sorted(set(_COLS_CONTRATOS_PAGOS) - set(all_data[0]))
+    if faltando:
+        raise RespostaContratosPagosIncompleta(
+            f"obter_contratos_pagos_json ({mes:02d}/{ano}) nao trouxe "
+            f"{', '.join(faltando)}. Atualize a funcao (migration nova "
+            f"com CREATE OR REPLACE) junto com _COLS_CONTRATOS_PAGOS."
+        )
 
     # Monta o DataFrame direto da resposta (sem loop linha-a-linha).
     # reindex garante a presenca/ordem das colunas-fonte mesmo que o
