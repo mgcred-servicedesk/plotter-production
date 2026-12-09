@@ -50,6 +50,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from src.config.settings import MESES_PT
 from src.dashboard.components.tables import (
     botao_exportar_csv,
     exibir_tabela,
@@ -68,7 +69,9 @@ from src.dashboard.kpis.campanha import (
     MARCA_MULTIPLAS_LOJAS,
     contemplacao,
     dias_uteis_campanha,
+    du_mes_corrente,
     excluir_desligados,
+    ultimo_dia_apurado,
     marcar_contemplados,
     apurar_por_familia,
     campanha_padrao,
@@ -601,7 +604,10 @@ def _render_painel(camp: Campanha, hoje: date) -> None:
         # um de R$ 50 mil contavam igual. Producao por dia trabalhado e
         # a leitura que a rede usa (o dashboard de vendas ja fala em
         # "Media DU").
-        du_total, du_dec = dias_uteis_campanha(camp, hoje)
+        # DU decorridos ate o ultimo dia com pagamento (o consolidado fecha
+        # no dia anterior) — mesma referencia do dashboard de vendas.
+        ref_du = ultimo_dia_apurado(df, hoje)
+        du_total, du_dec = dias_uteis_campanha(camp, ref_du)
         du_rest = max(du_total - du_dec, 0)
         media_du = apuracao["valor"] / du_dec if du_dec else 0.0
         # "Necessario" tambem por DU, e nao por dia corrido como no
@@ -612,18 +618,32 @@ def _render_painel(camp: Campanha, hoje: date) -> None:
         # Mesma unidade, comparacao honesta.
         necessario_du = apuracao["falta"] / du_rest if du_rest else 0.0
 
+        # Fileira inteira em DU (decisao do usuario, 09/12/2026): o card
+        # mostrava dias CORRIDOS ate o fim da campanha ao lado de Media/DU
+        # e Necessario/DU, e "22 (13 DU)" lia como conta errada. Os dias
+        # corridos seguem so no ritmo (barra, Atingimento vs ritmo,
+        # Projecao), porque a campanha vai ate 31/12 no calendario.
+        # Deltas aqui sao contexto, nao variacao: sem seta.
+        mes_corrente = du_mes_corrente(camp, hoje, ate=ref_du)
         d1, d2, d3 = st.columns(3)
         d1.metric(
-            "Dias restantes",
-            formatar_numero(pace["dias_restantes"]),
-            delta=f"{du_rest} DU",
+            "DU restantes",
+            formatar_numero(du_rest),
+            delta=(
+                f"{MESES_PT[hoje.month][:3]}: {mes_corrente[1]} de "
+                f"{mes_corrente[0]} DU"
+                if mes_corrente
+                else None
+            ),
             delta_color="off",
+            delta_arrow="off",
         )
         d2.metric(
             "Média/DU",
             formatar_moeda_compacta(media_du),
             delta=f"{du_dec} de {du_total} DU",
             delta_color="off",
+            delta_arrow="off",
         )
         d3.metric(
             "Necessário/DU",

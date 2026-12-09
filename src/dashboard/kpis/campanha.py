@@ -729,6 +729,57 @@ def dias_uteis_campanha(
     return total, decorridos
 
 
+def ultimo_dia_apurado(df: pd.DataFrame, hoje: Optional[date] = None) -> date:
+    """Ultima data de pagamento no frame, limitada a ``hoje``.
+
+    Referencia dos DU decorridos — a MESMA convencao do dashboard de
+    vendas (``app.py``: ``df["DATA"].max()``). O consolidado fecha no
+    dia anterior: contar ``hoje`` como decorrido dividia a producao de
+    N dias por N+1 DU (Media/DU baixa) e tirava um dia do que falta
+    (Necessario/DU alto). Sem ``DATA`` ou frame vazio, cai em ``hoje``.
+    """
+    hoje = hoje or date.today()
+    if df is None or df.empty or "DATA" not in df.columns:
+        return hoje
+    ultima = pd.to_datetime(df["DATA"], errors="coerce").max()
+    if pd.isna(ultima):
+        return hoje
+    return min(ultima.date(), hoje)
+
+
+def du_mes_corrente(
+    camp: Campanha,
+    hoje: Optional[date] = None,
+    ate: Optional[date] = None,
+) -> Optional[tuple[int, int]]:
+    """``(du_mes, du_restantes_mes)`` do mes de ``hoje`` dentro da janela.
+
+    Contexto do card "DU restantes": os DU da campanha sao a soma dos
+    meses (:func:`dias_uteis_campanha`), e o leitor confere o mes em
+    curso contra o calendario dele. O mes e o de ``hoje``; os DU
+    decorridos contam ate ``ate`` (o :func:`ultimo_dia_apurado`;
+    padrao ``hoje``). ``ate`` num mes anterior (virada de mes, sem
+    pagamento ainda) = nenhum DU decorrido no mes. Fora da janela
+    (antes do inicio ou depois do fim) devolve ``None`` — nao ha mes
+    corrente da campanha para mostrar.
+    """
+    from src.shared.dias_uteis import calcular_dias_uteis
+
+    hoje = hoje or date.today()
+    ate = ate or hoje
+    if not (camp.inicio <= hoje <= camp.fim):
+        return None
+    if (ate.year, ate.month) < (hoje.year, hoje.month):
+        du_mes, _, _ = calcular_dias_uteis(
+            hoje.year, hoje.month, dia_atual=None
+        )
+        return du_mes, du_mes
+    du_mes, _, du_rest = calcular_dias_uteis(
+        hoje.year, hoje.month, dia_atual=ate.day
+    )
+    return du_mes, du_rest
+
+
 # ══════════════════════════════════════════════════════
 # Ritmo
 # ══════════════════════════════════════════════════════

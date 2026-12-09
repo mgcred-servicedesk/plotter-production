@@ -60,7 +60,9 @@ from src.dashboard.kpis.campanha import (
     campanha_padrao,
     contemplacao,
     dias_uteis_campanha,
+    du_mes_corrente,
     marcar_contemplados,
+    ultimo_dia_apurado,
     campanha_por_slug,
     filtrar_elegiveis,
     filtrar_janela,
@@ -873,6 +875,78 @@ class TestDiasUteisDaCampanha:
         assert 110 <= total <= 135
 
 
+class TestDuMesCorrente:
+    """Contexto do card "DU restantes": DU do mes em curso na janela.
+
+    O calendario de feriados e injetado: o que se testa e o recorte da
+    janela e a convencao "hoje conta como decorrido", nao o Supabase.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _feriados_dez(self, monkeypatch):
+        import src.shared.dias_uteis as du
+
+        # Natal + os dois pontos facultativos de 12/2026
+        feriados = {date(2026, 12, 24), date(2026, 12, 25),
+                    date(2026, 12, 31)}
+        monkeypatch.setattr(
+            du, "carregar_feriados",
+            lambda mes, ano: feriados if (mes, ano) == (12, 2026) else set(),
+        )
+
+    def test_dezembro_desconta_feriado_e_ponto_facultativo(self):
+        # 23 dias seg-sex - 3 = 20; ate 09/12 (inclusive) foram 7
+        assert du_mes_corrente(CAMP, date(2026, 12, 9)) == (20, 13)
+
+    def test_ultimo_dia_util_nao_deixa_resto(self):
+        assert du_mes_corrente(CAMP, date(2026, 12, 30)) == (20, 0)
+
+    def test_fora_da_janela_nao_tem_mes_corrente(self):
+        assert du_mes_corrente(CAMP, date(2026, 6, 30)) is None
+        assert du_mes_corrente(CAMP, date(2027, 1, 4)) is None
+
+    def test_restante_do_mes_bate_com_o_restante_da_campanha_no_ultimo_mes(
+        self,
+    ):
+        """Em dezembro o mes corrente e o ultimo: os dois restos coincidem."""
+        hoje = date(2026, 12, 9)
+        total, dec = dias_uteis_campanha(CAMP, hoje)
+        assert du_mes_corrente(CAMP, hoje)[1] == total - dec
+
+    def test_ate_o_dia_apurado_hoje_nao_conta(self):
+        """Consolidado fecha em 08/12: 6 DU passados, 14 restantes."""
+        hoje, ref = date(2026, 12, 9), date(2026, 12, 8)
+        assert du_mes_corrente(CAMP, hoje, ate=ref) == (20, 14)
+        total, dec = dias_uteis_campanha(CAMP, ref)
+        assert total - dec == 14
+
+    def test_virada_de_mes_sem_pagamento_ainda_tem_o_mes_inteiro(self):
+        """Em 01/12 o ultimo pagamento e de 30/11: dezembro nao comecou."""
+        assert du_mes_corrente(
+            CAMP, date(2026, 12, 1), ate=date(2026, 11, 30)
+        ) == (20, 20)
+
+
+class TestUltimoDiaApurado:
+    """Referencia dos DU decorridos: a ultima DATA paga, nunca alem de hoje."""
+
+    def test_usa_a_ultima_data_de_pagamento(self):
+        df = pd.DataFrame(
+            {"DATA": pd.to_datetime(["2026-12-07", "2026-12-08"])}
+        )
+        assert ultimo_dia_apurado(df, date(2026, 12, 9)) == date(2026, 12, 8)
+
+    def test_nao_passa_de_hoje(self):
+        df = pd.DataFrame({"DATA": pd.to_datetime(["2026-12-10"])})
+        assert ultimo_dia_apurado(df, date(2026, 12, 9)) == date(2026, 12, 9)
+
+    def test_sem_dado_cai_em_hoje(self):
+        hoje = date(2026, 12, 9)
+        assert ultimo_dia_apurado(pd.DataFrame(), hoje) == hoje
+        sem_data = pd.DataFrame({"DATA": [pd.NaT]})
+        assert ultimo_dia_apurado(sem_data, hoje) == hoje
+
+
 class TestMediaDuNasTabelas:
     """A coluna que substituiu "Contratos" no ranking e nas familias.
 
@@ -1044,6 +1118,9 @@ class TestRlsSoNoAnalitico:
         )
         # calendario de feriados vem do Supabase; aqui so importa o recorte
         monkeypatch.setattr(pg, "dias_uteis_campanha", lambda c, h: (127, 55))
+        monkeypatch.setattr(
+            pg, "du_mes_corrente", lambda c, h, ate=None: (21, 10)
+        )
         monkeypatch.setattr(pg.st, "radio", lambda *a, **k: aba)
         monkeypatch.setattr(pg.st, "plotly_chart", lambda *a, **k: None)
         monkeypatch.setattr(pg, "divisor", lambda *a, **k: None)
