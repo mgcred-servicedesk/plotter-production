@@ -503,6 +503,19 @@ Sparklines: helper `_sparkline_svg(values, width=180, height=36)`
 retorna SVG inline. Usa classes `.mg-spark-line/area/dot` que herdam
 `--mg-primary`.
 
+#### HTML de card: nunca deixar uma variável opcional numa linha própria
+
+No `st.markdown(..., unsafe_allow_html=True)`, uma linha só de espaços
+encerra o bloco HTML. O resto do card, recuado 4 ou mais espaços, vira
+bloco de código na tela. Uma linha opcional que pode valer `""` vai
+colada na linha anterior: `...<br>{linha_opcional}`.
+
+Caso real (09/12/2026): a linha "dos quais MC" dos cards Em Análise e
+Cancelados (`render_kpis_contexto`) ficava numa linha própria. Em mês
+sem MC no pipeline, o card inteiro aparecia como código. O teste
+`TestContextoSemLinhaEmBranco` (`tests/test_ui_cards.py`) exige zero
+linhas em branco no HTML.
+
 ### Veredito de meta MIX nos cards — sempre pela regra do MIX
 
 Os quadros que dizem se a meta MIX foi batida (Falta para Meta, Para

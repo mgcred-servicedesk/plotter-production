@@ -421,14 +421,17 @@ def render_kpis_contexto(
     cor_churn, emoji_churn, nivel_churn = get_churn_status(indice_perda)
     mostrar_medias = pode_ver("cards_medias_consultor_loja", perfil)
 
+    # As linhas MC vao COLADAS na linha anterior, nunca numa linha
+    # propria: fora da temporada sao "" e uma linha so de espacos
+    # encerra o bloco HTML do markdown — o resto do card (recuado 4+
+    # espacos) vira bloco de codigo na tela.
     card_analise = f"""
         <div class="mg-kpi-context" style="flex: 1;">
             <div class="mg-kpi-ctx-label">⏳ Em Análise</div>
             <div class="mg-kpi-ctx-valor">{_formatar_valor_moeda(valor_analise)}</div>
             <div class="mg-kpi-ctx-sub">
                 <span style="font-size:12px;">{formatar_moeda(valor_analise)}</span><br>
-                {qtd_analise:,} propostas<br>
-                {linha_analise_mc}
+                {qtd_analise:,} propostas<br>{linha_analise_mc}
                 💡 Se converter 35%: <strong>+{_formatar_valor_moeda(potencial)}</strong>
             </div>
         </div>"""
@@ -438,8 +441,7 @@ def render_kpis_contexto(
             <div class="mg-kpi-ctx-label">⚠️ Cancelados</div>
             <div class="mg-kpi-ctx-valor">{_formatar_valor_moeda(valor_cancel)}</div>
             <div class="mg-kpi-ctx-sub">
-                <span style="font-size:12px;">{formatar_moeda(valor_cancel)}</span><br>
-                {linha_cancel_mc}
+                <span style="font-size:12px;">{formatar_moeda(valor_cancel)}</span><br>{linha_cancel_mc}
                 % Cancelamento:
                 <strong style="color: {cor_churn};">{formatar_percentual(indice_perda)}</strong>
                 {emoji_churn}<br>
