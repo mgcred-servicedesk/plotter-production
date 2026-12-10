@@ -2,6 +2,17 @@
 Aba Analiticos: detalhamento de contratos (pagos/em analise/
 cancelados), consultores por produto, producao por regiao e
 distribuicao de produtos.
+
+Margem Complementar (decisao de 10/12/2026): recebe o pipeline COM a MC.
+As listas Em Analise e Cancelados e a busca por ADE a mostram; os cards
+dessas listas (Valor Total, Ticket Medio, Quantidade) sao SEM MC, com um
+4º card "Margem Compl." para a parcela MC do recorte. Assertividade e
+oportunidades perdidas excluem a MC na camada de KPI.
+
+A sub-aba "Margem Complementar" (10/12/2026) e outra coisa: a temporada
+vigente INTEIRA, carregada so quando a sub-aba abre e independente do
+mes selecionado — mesma fonte e definicoes da pagina Acompanhamento MC
+(``pages/margem_complementar.render_margem_complementar_analiticos``).
 """
 
 import logging
@@ -22,6 +33,7 @@ from src.dashboard.formatters import (
 from src.dashboard.kpis.gerais import (
     calcular_assertividade_consultores,
     calcular_oportunidades_perdidas,
+    mascara_margem_complementar,
     mascaras_aceleradores,
     separar_cancelados_liquidos,
 )
@@ -71,6 +83,9 @@ from src.dashboard.loaders import (
     carregar_carteira_elegivel,
     carregar_fim_relacionamento_liga,
 )
+from src.dashboard.pages.margem_complementar import (
+    render_margem_complementar_analiticos,
+)
 from src.dashboard.ui.kpi_cards_reforma import (
     render_quebras_prestamista,
     rotulo_promessa_macica,
@@ -103,6 +118,8 @@ _ICONES_ANALITICOS = {
     "Propostas Pagas": "check_circle",
     "Em Analise": "schedule",
     "Cancelados": "cancel",
+    # Mesmo icone da pagina Acompanhamento MC e do resumo da aba Em Analise.
+    "Margem Complementar": "hourglass_top",
     "Aceleradores": "rocket_launch",
     "Reconquista": "autorenew",
     "Cobranca Consignavel": "payments",
@@ -295,8 +312,58 @@ def _render_detalhamento_pagos(df, df_sup, prestamista: dict | None = None):
     _exportar_csv(df_tabela, "contratos_pagos", "exp_pagos")
 
 
+def _render_cards_lista_pipeline(df_base: pd.DataFrame) -> None:
+    """Cards das listas Em Analise / Cancelados, SEM Margem Complementar.
+
+    ``df_base`` e o recorte ja filtrado que os cards descrevem (em
+    Cancelados, so os liquidos), COM a MC — a lista abaixo dos cards a
+    mostra (decisao de 10/12/2026). Valor Total, Ticket Medio e
+    Quantidade saem sem MC (mesmo criterio dos cards principais,
+    :func:`mascara_margem_complementar`); um 4º card "Margem Compl." traz
+    o valor e a quantidade da parcela MC, so quando ela existe no
+    recorte — sem MC, os 3 cards de antes. Quantidade + MC = linhas do
+    recorte.
+    """
+    eh_mc = mascara_margem_complementar(df_base)
+    sem_mc = df_base[~eh_mc]
+    so_mc = df_base[eh_mc]
+    total_valor = sem_mc["VALOR"].sum()
+    qtd = len(sem_mc)
+    tk = total_valor / qtd if qtd > 0 else 0
+    qtd_mc = len(so_mc)
+
+    cols = st.columns(4 if qtd_mc > 0 else 3)
+    with cols[0]:
+        st.metric("Valor Total", formatar_moeda(total_valor))
+    with cols[1]:
+        st.metric("Ticket Medio", formatar_moeda(tk))
+    with cols[2]:
+        st.metric("Quantidade", formatar_numero(qtd))
+    if qtd_mc > 0:
+        with cols[3]:
+            st.metric(
+                "Margem Compl.",
+                formatar_moeda(so_mc["VALOR"].sum()),
+                help=(
+                    "Margem Complementar do recorte: fora de Valor "
+                    "Total, Ticket Médio e Quantidade (acompanhada na "
+                    "página Acompanhamento MC), mas incluída na lista "
+                    "abaixo."
+                ),
+            )
+            st.caption(
+                f"{formatar_numero(qtd_mc)} "
+                f"{'proposta' if qtd_mc == 1 else 'propostas'}"
+            )
+
+
 def _render_detalhamento_em_analise(df_analise):
-    """Sub-aba: detalhamento de contratos em analise."""
+    """Sub-aba: detalhamento de contratos em analise.
+
+    ``df_analise`` chega COM a Margem Complementar: a lista e o
+    cabecalho a incluem; os cards nao (ver
+    :func:`_render_cards_lista_pipeline`).
+    """
     if df_analise.empty:
         st.warning("Nenhum contrato em analise no periodo.")
         return
@@ -308,18 +375,8 @@ def _render_detalhamento_em_analise(df_analise):
 
     df_d = _filtrar_detalhamento(df_analise, "det_analise")
 
-    # KPIs
-    total_valor = df_d["VALOR"].sum()
-    total_trans = len(df_d)
-    tk = total_valor / total_trans if total_trans > 0 else 0
-
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        st.metric("Valor Total", formatar_moeda(total_valor))
-    with col2:
-        st.metric("Ticket Medio", formatar_moeda(tk))
-    with col3:
-        st.metric("Quantidade", formatar_numero(total_trans))
+    # KPIs (sem MC; a parcela MC no 4º card)
+    _render_cards_lista_pipeline(df_d)
 
     # Tabela detalhada
     df_d = df_d.copy()
@@ -365,7 +422,12 @@ def _render_detalhamento_em_analise(df_analise):
 
 
 def _render_detalhamento_cancelados(df_cancel):
-    """Sub-aba: detalhamento de contratos cancelados."""
+    """Sub-aba: detalhamento de contratos cancelados.
+
+    ``df_cancel`` chega COM a Margem Complementar: a lista, o cabecalho
+    (liquidos e bruto) e o "Total geral" a incluem; os cards nao (ver
+    :func:`_render_cards_lista_pipeline`).
+    """
     if df_cancel.empty:
         st.warning("Nenhum contrato cancelado no periodo.")
         return
@@ -389,20 +451,11 @@ def _render_detalhamento_cancelados(df_cancel):
 
     # KPIs — cancelados liquidos (exclui redigitadas e recuperadas),
     # no layout das sub-abas adjacentes (Valor Total / Ticket Medio /
-    # Quantidade). O total geral (bruto) aparece como info secundaria.
+    # Quantidade), sem MC; a MC liquida no 4º card. O total geral
+    # (bruto, com MC — descreve a lista) aparece como info secundaria.
     df_d_liq, _, _ = separar_cancelados_liquidos(df_d)
-    n_liq_d = len(df_d_liq)
     n_bruto_d = len(df_d)
-    valor_liq_d = df_d_liq["VALOR"].sum()
-    tk = valor_liq_d / n_liq_d if n_liq_d > 0 else 0
-
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        st.metric("Valor Total", formatar_moeda(valor_liq_d))
-    with col2:
-        st.metric("Ticket Medio", formatar_moeda(tk))
-    with col3:
-        st.metric("Quantidade", formatar_numero(n_liq_d))
+    _render_cards_lista_pipeline(df_d_liq)
     st.caption(
         f"Total geral: {formatar_numero(n_bruto_d)} no bruto"
     )
@@ -508,7 +561,11 @@ def _render_oportunidades_perdidas(df_cancelados, perfil):
 def _render_assertividade_consultores(
     df, df_analise, df_cancelados, df_sup
 ):
-    """Assertividade dos consultores no cenario de redigitacao."""
+    """Assertividade dos consultores no cenario de redigitacao.
+
+    Frames COM a Margem Complementar; ``calcular_assertividade_
+    consultores`` a exclui das tres fontes (decisao de 10/12/2026).
+    """
     res = calcular_assertividade_consultores(
         df_cancelados, df, df_analise, df_sup
     )
@@ -534,26 +591,11 @@ def _render_assertividade_consultores(
             formatar_numero(res["total_redigitadas"]),
         )
 
-    # Margem Complementar: colunas "das quais MC" no fim da tabela, so
-    # quando ha MC no recorte. Sao subconjunto de Propostas/Redigitadas
-    # (a formula nao muda); fora da temporada a tabela fica como antes.
-    tem_mc = int(res.get("total_propostas_mc", 0) or 0) > 0
-    colunas_mc = {
-        "total_propostas_mc": "Propostas MC",
-        "redigitadas_mc": "Redigitadas MC",
-    }
-
-    legenda = (
+    st.caption(
         "Assertividade = 1 - redigitadas / (pagas + em analise + "
         "canceladas) por consultor. Quanto menor, mais retrabalho "
         "operacional (redigitacao de proposta)."
     )
-    if tem_mc:
-        legenda += (
-            " Propostas MC e Redigitadas MC: parcela de Margem "
-            "Complementar, já incluída em Propostas e Redigitadas."
-        )
-    st.caption(legenda)
 
     df_tab = por_consultor.rename(
         columns={
@@ -561,19 +603,11 @@ def _render_assertividade_consultores(
             "total_propostas": "Propostas",
             "redigitadas": "Redigitadas",
             "assertividade": "Assertividade (%)",
-            **colunas_mc,
         }
     )
-    colunas_numero = ["Propostas", "Redigitadas"]
-    if tem_mc:
-        colunas_numero += list(colunas_mc.values())
-    else:
-        df_tab = df_tab.drop(
-            columns=list(colunas_mc.values()), errors="ignore"
-        )
     exibir_tabela(
         df_tab,
-        colunas_numero=colunas_numero,
+        colunas_numero=["Propostas", "Redigitadas"],
         colunas_percentual=["Assertividade (%)"],
     )
 
@@ -2894,6 +2928,7 @@ def render_tab_analiticos(
         "Propostas Pagas",
         "Em Analise",
         "Cancelados",
+        "Margem Complementar",
         "Aceleradores",
         "Reconquista",
         "Cobranca Consignavel",
@@ -2924,6 +2959,10 @@ def render_tab_analiticos(
         _render_assertividade_consultores(
             df, df_analise, df_cancelados, df_sup
         )
+
+    elif menu == "Margem Complementar":
+        # Carga lazy da temporada inteira (nao usa os frames do periodo).
+        render_margem_complementar_analiticos()
 
     elif menu == "Aceleradores":
         _render_aceleradores(df, df_analise, df_cancelados)

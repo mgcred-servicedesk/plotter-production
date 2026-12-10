@@ -388,9 +388,9 @@ COL_FLAG_MARGEM_COMPLEMENTAR = "eh_margem_complementar"
 def mascara_margem_complementar(df: pd.DataFrame) -> pd.Series:
     """Mascara booleana das linhas de Margem Complementar.
 
-    Fonte unica do criterio — consumida pelos KPIs de Em Analise,
-    Cancelados e assertividade (aqui) e por ``separar_margem_complementar``
-    (``kpis/produtos.py``). Linha e MC quando ``SUBTIPO`` normalizado
+    Fonte unica do criterio — todo recorte MC / nao-MC passa por aqui
+    (``excluir_margem_complementar`` e os KPIs do pipeline neste modulo,
+    e as telas que separam a MC). Linha e MC quando ``SUBTIPO`` normalizado
     (strip + upper) == ``MARGEM COMPLEMENTAR`` **ou** a flag
     ``eh_margem_complementar`` e verdadeira; com as duas colunas, vale o
     OU. Sem nenhuma das duas, mascara toda falsa — coerente com "criterio
@@ -406,6 +406,26 @@ def mascara_margem_complementar(df: pd.DataFrame) -> pd.Series:
         flag = df[COL_FLAG_MARGEM_COMPLEMENTAR].fillna(False).astype(bool)
         mask = mask | flag
     return mask
+
+
+def excluir_margem_complementar(df: pd.DataFrame) -> pd.DataFrame:
+    """Devolve so as linhas que NAO sao Margem Complementar.
+
+    Desde 10/12/2026 digitacao, em analise e cancelamento de MC saem do
+    pipeline geral (cards Em Analise/Cancelados, indice de perda,
+    assertividade, oportunidades perdidas) e sao acompanhados so na
+    pagina "Acompanhamento MC". **Pagos nao mudam**: MC paga segue em
+    producao, meta, pontuacao, MIX e rankings — nao use este recorte
+    nesses calculos (ver business-rules.md § "Margem Complementar").
+
+    Criterio = :func:`mascara_margem_complementar`. df vazio ou sem
+    coluna de criterio (``SUBTIPO`` / ``eh_margem_complementar``): a
+    mascara e toda falsa e todas as linhas voltam. Sempre devolve um
+    objeto novo com as mesmas colunas, dtypes e indice (nunca a propria
+    entrada) — um recorte todo MC vira frame vazio COM as colunas, e
+    ``frame["VALOR"].sum()`` continua valendo.
+    """
+    return df[~mascara_margem_complementar(df)]
 
 
 def contar_consultores(
@@ -565,12 +585,23 @@ def calcular_kpis_analise(
 ) -> Dict:
     """Calcula KPIs relacionados a contratos em analise.
 
-    ``valor_analise_mc`` / ``qtd_analise_mc`` sao a parcela de Margem
-    Complementar (:func:`mascara_margem_complementar`) **dentro** de
-    ``valor_analise`` / ``qtd_analise`` — o "dos quais MC". A MC continua
-    no total e em todas as demais chaves; o pipeline segue com a janela
-    de 30 dias, entao a parcela encolhe a partir de ~12/12 mesmo com a
-    temporada cheia (ver business-rules.md § "Margem Complementar").
+    **Margem Complementar fora (decisao de 10/12/2026).** ``df_analise``
+    e ``df`` (pagos) chegam COM a MC; a exclusao e interna
+    (:func:`mascara_margem_complementar`). Todas as chaves principais
+    (``valor_analise``, ``qtd_analise``, ``ticket_medio_analise``,
+    ``media_diaria_analise``, ``variacao_analise``) sao SEM MC, e o
+    denominador de ``variacao_analise`` (``valor_total_digitado``) usa
+    pagos SEM MC + analise SEM MC — a MC paga sai so das razoes do
+    pipeline; producao/meta/pontuacao seguem com ela.
+
+    ``valor_analise_mc`` / ``qtd_analise_mc`` sao a MC **excluida** do
+    total, na mesma janela de 30 dias do ``df_analise`` — alimentam a
+    nota "Nao inclui Margem Complementar (N · R$ X)". Encolhem a partir
+    de ~12/12 mesmo com a temporada cheia (efeito da janela; ver
+    business-rules.md § "Margem Complementar").
+
+    Idempotente: chamada com frames ja sem MC devolve as mesmas chaves
+    principais e ``*_mc`` = 0.
     """
     if df_analise.empty:
         return {
@@ -583,11 +614,14 @@ def calcular_kpis_analise(
             "qtd_analise_mc": 0,
         }
 
-    valor_analise = df_analise["VALOR"].sum()
-    qtd_analise = len(df_analise)
-    df_analise_mc = df_analise[mascara_margem_complementar(df_analise)]
+    eh_mc = mascara_margem_complementar(df_analise)
+    df_analise_mc = df_analise[eh_mc]
+    df_analise_sem_mc = df_analise[~eh_mc]
     valor_analise_mc = df_analise_mc["VALOR"].sum()
     qtd_analise_mc = len(df_analise_mc)
+
+    valor_analise = df_analise_sem_mc["VALOR"].sum()
+    qtd_analise = len(df_analise_sem_mc)
     ticket_medio_analise = (
         valor_analise / qtd_analise if qtd_analise > 0 else 0
     )
@@ -597,7 +631,9 @@ def calcular_kpis_analise(
         valor_analise / du_decorridos if du_decorridos > 0 else 0
     )
 
-    # Valor total digitado no mes = pagos + pipeline em analise.
+    # Valor total digitado no mes = pagos + pipeline em analise, os dois
+    # SEM MC (10/12/2026: a MC sai de todos os componentes das razoes do
+    # pipeline, pagos inclusive).
     # Denominador de `variacao_analise` apenas — nao e exibido como
     # producao. Soma DUAS definicoes de valor: `df` (pagos) vem
     # consolidado (VLR BRUTO na Cobranca Consignavel, migration 067) e
@@ -605,7 +641,9 @@ def calcular_kpis_analise(
     # (ver business-rules.md "Producao pelo VLR BRUTO"). O efeito e de
     # centesimo de ponto percentual e a direcao e conservadora — o
     # pipeline nunca infla a variacao.
-    valor_total_digitado = df["VALOR"].sum() + valor_analise
+    valor_total_digitado = (
+        excluir_margem_complementar(df)["VALOR"].sum() + valor_analise
+    )
 
     # Variacao = % do valor em analise vs media do total digitado
     media_diaria_total = (
@@ -664,10 +702,21 @@ def calcular_kpis_cancelados(
     ``separar_cancelados_liquidos``); redigitadas e recuperadas
     saem do valor/qtd/churn e voltam como contexto no dict.
 
-    ``valor_cancelados_mc`` / ``qtd_cancelados_mc`` sao a parcela de
-    Margem Complementar **dentro** dos liquidos (mesma base de
-    ``valor_cancelados`` / ``qtd_cancelados``). Mostrada separada, sem
-    esconder: a MC continua no total e no ``indice_perda``.
+    **Margem Complementar fora (decisao de 10/12/2026).** Os tres frames
+    chegam COM a MC; a exclusao e interna
+    (:func:`mascara_margem_complementar`). O card inteiro e SEM MC:
+    ``valor_cancelados``, ``qtd_cancelados``, ``qtd_bruto``,
+    ``qtd_redigitadas`` e ``qtd_recuperadas``. ``indice_perda`` =
+    liquidos sem MC / (pagos sem MC + liquidos sem MC + analise sem MC)
+    — a MC paga sai so das razoes do pipeline.
+
+    ``valor_cancelados_mc`` / ``qtd_cancelados_mc`` sao a MC **liquida
+    excluida** (mesma janela e mesma classificacao) — alimentam a nota
+    "Nao inclui Margem Complementar (N · R$ X)". MC redigitada/recuperada
+    nao entra nelas.
+
+    Idempotente: chamada com frames ja sem MC devolve as mesmas chaves
+    principais e ``*_mc`` = 0.
     """
     if df_cancelados.empty:
         return {
@@ -681,21 +730,24 @@ def calcular_kpis_cancelados(
             "qtd_cancelados_mc": 0,
         }
 
-    qtd_bruto = len(df_cancelados)
+    eh_mc = mascara_margem_complementar(df_cancelados)
+    df_cancelados_sem_mc = df_cancelados[~eh_mc]
+    df_liquidos_mc, _, _ = separar_cancelados_liquidos(df_cancelados[eh_mc])
+    valor_cancelados_mc = df_liquidos_mc["VALOR"].sum()
+    qtd_cancelados_mc = len(df_liquidos_mc)
+
+    qtd_bruto = len(df_cancelados_sem_mc)
     df_liquidos, qtd_redigitadas, qtd_recuperadas = (
-        separar_cancelados_liquidos(df_cancelados)
+        separar_cancelados_liquidos(df_cancelados_sem_mc)
     )
 
     valor_cancelados = df_liquidos["VALOR"].sum()
     qtd_cancelados = len(df_liquidos)
-    df_liquidos_mc = df_liquidos[mascara_margem_complementar(df_liquidos)]
-    valor_cancelados_mc = df_liquidos_mc["VALOR"].sum()
-    qtd_cancelados_mc = len(df_liquidos_mc)
 
     # Indice de perda (churn) = Cancelados liquidos /
-    # (Pagos + Cancelados liquidos + Em Analise)
-    qtd_pagos = len(df)
-    qtd_analise = len(df_analise) if not df_analise.empty else 0
+    # (Pagos + Cancelados liquidos + Em Analise), todos SEM MC.
+    qtd_pagos = len(excluir_margem_complementar(df))
+    qtd_analise = len(excluir_margem_complementar(df_analise))
     total_propostas = qtd_pagos + qtd_cancelados + qtd_analise
 
     indice_perda = (
@@ -735,18 +787,12 @@ def calcular_assertividade_consultores(
     Nota: as fontes (pagas/analise/cancelados) usam janelas de carga
     distintas, entao ``total_propostas`` e uma aproximacao do periodo.
 
-    Margem Complementar ("das quais MC"): ``por_consultor`` ganha
-    ``total_propostas_mc`` e ``redigitadas_mc`` (mesmas definicoes,
-    restritas a :func:`mascara_margem_complementar`), e o dict ganha
-    ``total_propostas_mc`` / ``total_redigitadas_mc`` org-level. Sao
-    **subconjunto** de ``total_propostas`` / ``redigitadas``: a formula
-    da assertividade nao muda e a MC continua contando nela.
+    **Margem Complementar fora (decisao de 10/12/2026)**: os tres frames
+    chegam COM a MC e ela sai de todos — pagas, em analise, canceladas
+    e redigitadas — antes de contar
+    (:func:`excluir_margem_complementar`). A formula nao muda; so o
+    universo. O recorte "das quais MC" de 07/12/2026 foi removido.
     """
-    def _so_mc(frame: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
-        if frame is None or frame.empty:
-            return frame
-        return frame[mascara_margem_complementar(frame)]
-
     def _qtd_por_consultor(frame: Optional[pd.DataFrame]) -> pd.Series:
         if (
             frame is None
@@ -754,7 +800,11 @@ def calcular_assertividade_consultores(
             or "CONSULTOR" not in frame.columns
         ):
             return pd.Series(dtype="int64")
-        limpo = excluir_supervisores(frame, df_supervisores)
+        # Unico ponto de contagem: excluir a MC aqui cobre as tres fontes
+        # e as redigitadas de uma vez.
+        limpo = excluir_supervisores(
+            excluir_margem_complementar(frame), df_supervisores
+        )
         if limpo.empty:
             return pd.Series(dtype="int64")
         return limpo.groupby("CONSULTOR").size()
@@ -773,19 +823,12 @@ def calcular_assertividade_consultores(
             df_cancelados["CLASSIFICACAO"] == "redigitada"
         ]
         redig_c = _qtd_por_consultor(df_redig)
-        redig_mc_c = _qtd_por_consultor(_so_mc(df_redig))
     else:
         redig_c = pd.Series(dtype="int64")
-        redig_mc_c = pd.Series(dtype="int64")
 
     total_c = (
         pagos_c.add(analise_c, fill_value=0)
         .add(cancel_c, fill_value=0)
-    )
-    total_mc_c = (
-        _qtd_por_consultor(_so_mc(df))
-        .add(_qtd_por_consultor(_so_mc(df_analise)), fill_value=0)
-        .add(_qtd_por_consultor(_so_mc(df_cancelados)), fill_value=0)
     )
 
     vazio = pd.DataFrame(
@@ -794,8 +837,6 @@ def calcular_assertividade_consultores(
             "total_propostas",
             "redigitadas",
             "assertividade",
-            "total_propostas_mc",
-            "redigitadas_mc",
         ]
     )
     if total_c.empty:
@@ -804,8 +845,6 @@ def calcular_assertividade_consultores(
             "total_redigitadas": 0,
             "total_propostas": 0,
             "por_consultor": vazio,
-            "total_propostas_mc": 0,
-            "total_redigitadas_mc": 0,
         }
 
     por_consultor = pd.DataFrame(
@@ -820,12 +859,6 @@ def calcular_assertividade_consultores(
     por_consultor["assertividade"] = (
         1 - por_consultor["redigitadas"] / por_consultor["total_propostas"]
     ) * 100
-    por_consultor["total_propostas_mc"] = (
-        por_consultor["CONSULTOR"].map(total_mc_c).fillna(0).astype(int)
-    )
-    por_consultor["redigitadas_mc"] = (
-        por_consultor["CONSULTOR"].map(redig_mc_c).fillna(0).astype(int)
-    )
     por_consultor = por_consultor.sort_values(
         "assertividade"
     ).reset_index(drop=True)
@@ -843,12 +876,6 @@ def calcular_assertividade_consultores(
         "total_redigitadas": total_redigitadas,
         "total_propostas": total_propostas,
         "por_consultor": por_consultor,
-        "total_propostas_mc": (
-            int(total_mc_c.sum()) if not total_mc_c.empty else 0
-        ),
-        "total_redigitadas_mc": (
-            int(redig_mc_c.sum()) if not redig_mc_c.empty else 0
-        ),
     }
 
 
@@ -867,6 +894,10 @@ def calcular_oportunidades_perdidas(
 
     Deve ser chamada APOS o RLS client-side (``aplicar_rls``), para
     refletir o escopo do usuario.
+
+    **Margem Complementar fora (decisao de 10/12/2026)**: ``df_cancelados``
+    chega COM a MC (as listas de Analiticos › Cancelados a mostram) e a
+    exclusao e interna (:func:`excluir_margem_complementar`).
     """
     if (
         df_cancelados.empty
@@ -874,8 +905,9 @@ def calcular_oportunidades_perdidas(
     ):
         return {"qtd_perdidas": 0, "valor_perdido": 0.0}
 
-    perdidas = df_cancelados[
-        df_cancelados[coluna_flag] == True  # noqa: E712
+    sem_mc = excluir_margem_complementar(df_cancelados)
+    perdidas = sem_mc[
+        sem_mc[coluna_flag] == True  # noqa: E712
     ]
     valor = (
         float(perdidas["VALOR"].sum())
@@ -1692,6 +1724,12 @@ def obter_kpis_pipeline_periodo(
     **Escopo dos frames.** Todos chegam JA recortados pelo perfil
     (``aplicar_rls``) e pelos filtros da sidebar. Nenhum frame pre-RLS
     entra aqui.
+
+    **Margem Complementar.** Os frames chegam COM a MC (pagos inclusive).
+    A exclusao do pipeline (decisao de 10/12/2026) e interna a
+    ``calcular_kpis_analise`` / ``calcular_kpis_cancelados``, que tambem
+    devolvem a parte excluida nas chaves ``*_mc``. Passar frames ja sem
+    MC daria as mesmas chaves principais, mas zeraria as ``*_mc``.
 
     Cache em ``session_state`` sob ``_kpis_pipeline_cache`` /
     ``_kpis_pipeline_chave``, invalidado por ``_chave_kpis``.

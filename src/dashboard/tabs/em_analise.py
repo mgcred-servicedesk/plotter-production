@@ -1,6 +1,8 @@
 """
 Aba Em Analise: detalhamento do pipeline de contratos em analise.
 
+Recebe o pipeline SEM Margem Complementar (recorte unico em ``app.py``,
+decisao de 10/12/2026): a MC e acompanhada so na pagina dedicada.
 No fim da aba, um resumo compacto da Margem Complementar da temporada
 vigente (pela data de hoje, fora da janela de 30 dias do pipeline) abre
 a pagina dedicada "Acompanhamento MC" (``pages/margem_complementar.py``).
@@ -22,10 +24,7 @@ from src.dashboard.formatters import (
     formatar_numero,
 )
 from src.dashboard.kpis.consolidacao import eh_emissao
-from src.dashboard.kpis.gerais import (
-    contar_consultores,
-    mascara_margem_complementar,
-)
+from src.dashboard.kpis.gerais import contar_consultores
 from src.dashboard.kpis.produtos import (
     COL_PRODUTO_DETALHADO,
     adicionar_produto_detalhado,
@@ -33,10 +32,6 @@ from src.dashboard.kpis.produtos import (
 from src.dashboard.components.divisor import divisor
 from src.dashboard.pages.margem_complementar import (
     render_resumo_margem_complementar,
-)
-from src.dashboard.ui.kpi_cards_reforma import (
-    LEGENDA_MARGEM_COMPLEMENTAR,
-    texto_dos_quais_mc,
 )
 
 
@@ -124,17 +119,6 @@ def render_tab_em_analise(
         st.metric(
             "Consultores",
             formatar_numero(contar_consultores(df_a, df_sup)),
-        )
-
-    # "Dos quais MC" sobre o recorte ja filtrado acima (loja/regiao/
-    # status), mesmo criterio de `calcular_kpis_analise`. A MC segue
-    # dentro dos totais; fora da temporada (qtd 0) nada aparece.
-    df_a_mc = df_a[mascara_margem_complementar(df_a)]
-    if len(df_a_mc) > 0:
-        st.caption(
-            f"Em análise, "
-            f"{texto_dos_quais_mc(len(df_a_mc), df_a_mc['VALOR'].sum())}. "
-            f"{LEGENDA_MARGEM_COMPLEMENTAR}"
         )
 
     # ── Breakdown por produto ─────────────────────

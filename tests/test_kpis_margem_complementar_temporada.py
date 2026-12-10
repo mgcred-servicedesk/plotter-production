@@ -29,6 +29,7 @@ from src.dashboard.kpis.margem_complementar import (
     COLS_DISTRIBUICAO,
     COLS_FUNIL,
     COLS_METRICAS,
+    COLS_METRICAS_SOMA,
     NAO_IDENTIFICADO,
     aplicar_fechamento_temporada,
     comparativo_temporadas,
@@ -257,9 +258,13 @@ class TestAplicarFechamentoTemporada:
         "coluna", ["STATUS_MC", "REDIGITADA_TEMPORADA", "DATA_CADASTRO", "VALOR"]
     )
     def test_coluna_faltando_levanta(self, coluna):
+        # Direto no fechamento: `_fechar` marcaria antes, e a marca tambem
+        # exige STATUS_MC/DATA_CADASTRO (o teste passaria pela marca).
         df = _linhas(1, status="ABERTO").drop(columns=[coluna])
-        with pytest.raises(ValueError, match="colunas ausentes"):
-            _fechar(df)
+        with pytest.raises(
+            ValueError, match="Margem Complementar: colunas ausentes"
+        ):
+            aplicar_fechamento_temporada(df, Y_ATUAL, HOJE)
 
     def test_vazio_e_none_devolvem_colunas(self):
         vazio = _linhas(1).iloc[0:0]
@@ -287,16 +292,17 @@ class TestRegraCCanceladoLiquido:
         assert t["cancelados_liq_qtd"] == 2
         assert t["cancelados_liq_valor"] == pytest.approx(20.0)
         assert t["cancelados_redig_qtd"] == 3
+        assert t["cancelados_redig_valor"] == pytest.approx(30.0)
 
     def test_aberto_cancelado_no_fechamento_redigitado_nao_e_liquido(self):
         # Temporada fechada: o ABERTO redigitado vira CANCELADO final, mas
         # a Regra C o mantem fora do liquido (e dentro do redigitado).
-        df = aplicar_fechamento_temporada(
+        df = _fechar(
             _juntar(
                 _linhas(4, status="ABERTO", redig=True, valor=10.0),
                 _linhas(1, status="ABERTO", redig=False, valor=10.0),
             ),
-            2027, date(2027, 6, 1),
+            hoje=date(2027, 6, 1),
         )
         t = totais_funil(df)
         assert t["cancelados_liq_qtd"] == 1
@@ -340,6 +346,7 @@ class TestTotaisFunil:
         assert t["cancelados_liq_qtd"] == 1
         assert t["cancelados_liq_valor"] == pytest.approx(50.0)
         assert t["cancelados_redig_qtd"] == 1
+        assert t["cancelados_redig_valor"] == pytest.approx(30.0)
         assert t["abertos_qtd"] == 3
         assert t["abertos_valor"] == pytest.approx(30.0)
         assert t["cancelados_fechamento_qtd"] == 0
@@ -349,6 +356,34 @@ class TestTotaisFunil:
         assert t["digitados_qtd"] == (
             t["pagos_qtd"] + t["cancelados_liq_qtd"]
             + t["cancelados_redig_qtd"] + t["abertos_qtd"]
+        )
+
+    @pytest.mark.parametrize(
+        "hoje", [HOJE, date(2027, 6, 1)], ids=["aberta", "fechada"]
+    )
+    def test_invariante_em_valor_fecha_com_os_digitados(self, hoje):
+        """digitados_valor = pagos + canc. liquidos + redigitados + abertos
+        (10/12/2026). Com a temporada fechada, o ABERTO redigitado vira
+        cancelado redigitado e o valor dele continua na conta."""
+        df = _fechar(
+            _juntar(
+                _linhas(2, status="PAGO", valor=100.0, pgto="2027-01-20"),
+                _linhas(1, status="CANCELADO", valor=50.0),
+                _linhas(2, status="CANCELADO", valor=30.0, redig=True),
+                _linhas(3, status="ABERTO", valor=7.0),
+                _linhas(1, status="ABERTO", valor=11.0, redig=True),
+            ),
+            hoje=hoje,
+        )
+        t = totais_funil(df)
+        assert t["digitados_valor"] == pytest.approx(
+            t["pagos_valor"] + t["cancelados_liq_valor"]
+            + t["cancelados_redig_valor"] + t["abertos_valor"]
+        )
+        assert t["digitados_valor"] == pytest.approx(342.0)
+        fechada = hoje > date(2027, 4, 30)
+        assert t["cancelados_redig_valor"] == pytest.approx(
+            60.0 + (11.0 if fechada else 0.0)
         )
 
     def test_conversao_por_proposta_qtd_e_valor(self):
@@ -416,10 +451,18 @@ class TestFunilPorSafra:
     def test_soma_das_safras_igual_ao_total(self):
         df = _funil_misto()
         f, t = funil_por_safra(df), totais_funil(df)
-        for c in COLS_METRICAS:
-            if c.startswith("conversao"):
-                continue
+        for c in COLS_METRICAS_SOMA:
             assert f[c].sum() == pytest.approx(t[c]), c
+
+    def test_invariante_em_valor_por_safra(self):
+        f = funil_por_safra(_funil_misto())
+        soma = (
+            f["pagos_valor"] + f["cancelados_liq_valor"]
+            + f["cancelados_redig_valor"] + f["abertos_valor"]
+        )
+        assert np.allclose(f["digitados_valor"], soma)
+        nov = f.set_index("rotulo_safra").loc["11/2026"]
+        assert nov["cancelados_redig_valor"] == pytest.approx(30.0)
 
     def test_conversao_nan_sem_base_nunca_zero(self):
         df = _fechar(_juntar(
@@ -462,10 +505,23 @@ class TestQuebraTemporada:
     def test_soma_igual_ao_total(self):
         df = self._df()
         q, t = quebra_temporada(df, ["LOJA"]), totais_funil(df)
-        for c in COLS_METRICAS:
-            if c.startswith("conversao"):
-                continue
+        for c in COLS_METRICAS_SOMA:
             assert q[c].sum() == pytest.approx(t[c]), c
+
+    def test_invariante_em_valor_por_grupo(self):
+        df = _fechar(_juntar(
+            _linhas(1, status="CANCELADO", valor=40.0, redig=True,
+                    LOJA="L1"),
+            _linhas(1, status="CANCELADO", valor=5.0, LOJA="L1"),
+            _linhas(2, status="ABERTO", valor=3.0, LOJA="L2"),
+        ))
+        q = quebra_temporada(df, ["LOJA"]).set_index("LOJA")
+        soma = (
+            q["pagos_valor"] + q["cancelados_liq_valor"]
+            + q["cancelados_redig_valor"] + q["abertos_valor"]
+        )
+        assert np.allclose(q["digitados_valor"], soma)
+        assert q.loc["L1", "cancelados_redig_valor"] == pytest.approx(40.0)
 
     def test_ordenacao_abertos_valor_desc(self):
         q = quebra_temporada(self._df(), ["LOJA"])
@@ -1025,7 +1081,9 @@ class TestPreverPagamentosCenarioReferencia:
         # emprestaria 1/46 = 2%; usa a total (33,8%).
         atual = _fechar(_juntar(
             _atual_referencia(),
-            _linhas(100, cad="2026-10-20", status="ABERTO", valor=1000.0),
+            _fechar(
+                _linhas(100, cad="2026-10-20", status="ABERTO", valor=1000.0)
+            ),
         ))
         p = prever_pagamentos(
             atual, _anterior_referencia(), Y_ATUAL, HOJE

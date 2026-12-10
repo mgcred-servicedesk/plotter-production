@@ -33,6 +33,7 @@ from src.dashboard.chat_ia.tools import ChatContext
 from src.dashboard.components.tables import exibir_tabela
 from src.dashboard.kpis.gerais import (
     calcular_kpis_analise,
+    excluir_margem_complementar,
     limpar_cache_kpis,
     metas_pontos_consultor,
     metas_produto_loja_principal,
@@ -441,7 +442,14 @@ def main():
             skeleton_ph.empty()
             st.session_state["_periodo_carregado"] = _chave_carga
 
-        _n_cancel_admin = len(df_cancelados) if _is_admin else 0
+        # Contagem do admin na barra de status: pre-RLS de proposito e,
+        # como todo o pipeline (ver o ponto de corte adiante), SEM a
+        # Margem Complementar.
+        _n_cancel_admin = (
+            len(excluir_margem_complementar(df_cancelados))
+            if _is_admin
+            else 0
+        )
 
         # ── Diagnostico de pontuacao (admin) ─────
         # O expander e ferramenta de suporte: so aparece se a
@@ -478,6 +486,11 @@ def main():
             # pagos entram como frame vazio COM a coluna VALOR: a funcao
             # soma df["VALOR"] e um pd.DataFrame() sem colunas levantava
             # KeyError sempre que havia proposta em analise.
+            # Margem Complementar (mesma regra do ponto de corte do fluxo
+            # principal, que este ramo nao alcanca): os KPIs recebem o
+            # frame COM MC e a excluem por dentro, devolvendo a parte
+            # excluida (`*_mc`) para a nota "Nao inclui" do card; a aba
+            # recebe o frame SEM MC.
             kpis_analise = calcular_kpis_analise(
                 df_analise,
                 pd.DataFrame({"VALOR": pd.Series(dtype=float)}),
@@ -500,7 +513,12 @@ def main():
                 },
                 {"media_du_loja": 0, "media_du_consultor": 0},
             )
-            render_tab_em_analise(df_analise, df_sup, mes=mes, ano=ano)
+            render_tab_em_analise(
+                excluir_margem_complementar(df_analise),
+                df_sup,
+                mes=mes,
+                ano=ano,
+            )
             return
 
         # ── Snapshots pre-RLS para heatmap comparativo ──
@@ -630,6 +648,28 @@ def main():
             df_cancelados_f = aplicar_filtros_ui(df_cancelados_f)
             df_metas_f = filtrar_metas_ui(df_metas_f, df_f)
             df_metas_prod_f = filtrar_metas_ui(df_metas_prod_f, df_f)
+
+        # ── Margem Complementar fora do pipeline — PONTO UNICO DE CORTE ─
+        # Decisao de 10/12/2026: digitacao, em analise e cancelamento de MC
+        # saem do pipeline geral e sao acompanhados so na pagina
+        # "Acompanhamento MC". Pagos NAO mudam (`df_f` segue com a MC:
+        # producao, meta, pontuacao, MIX). O corte vem depois do RLS e dos
+        # filtros da sidebar para que os dois pares descrevam o MESMO
+        # escopo. PADRAO = SEM MC: `df_analise_f` / `df_cancelados_f`
+        # perdem a MC aqui e todo consumidor abaixo os recebe assim. A
+        # excecao e explicita e so estes recebem os `*_com_mc_f`:
+        #   - `obter_kpis_pipeline_periodo` e `render_drilldown_card`: os
+        #     KPIs do pipeline excluem a MC por dentro e devolvem a parte
+        #     excluida (`*_mc`) para a nota "Nao inclui Margem
+        #     Complementar" — com frames ja sem MC a nota sumiria;
+        #   - `render_tab_analiticos`: as listas Em Analise/Cancelados e a
+        #     busca por ADE mostram a MC (os cards dessas listas, a
+        #     assertividade e as oportunidades perdidas a excluem).
+        # Ver business-rules.md § "Margem Complementar (temporada)".
+        df_analise_com_mc_f = df_analise_f
+        df_cancelados_com_mc_f = df_cancelados_f
+        df_analise_f = excluir_margem_complementar(df_analise_com_mc_f)
+        df_cancelados_f = excluir_margem_complementar(df_cancelados_com_mc_f)
 
         # ── Pagina "Acompanhamento MC" (todos os perfis) ──
         # Depois dos filtros da sidebar (Visualizar Como e Loja/Consultor
@@ -820,8 +860,9 @@ def main():
                 render_drilldown_card(
                     _card_page,
                     df=df_f,
-                    df_analise=df_analise_f,
-                    df_cancelados=df_cancelados_f,
+                    # COM MC: a nota "Nao inclui"; o detalhe recorta.
+                    df_analise=df_analise_com_mc_f,
+                    df_cancelados=df_cancelados_com_mc_f,
                     df_sup=df_sup_f,
                     du_decorridos=du_decorridos,
                     du_total=kpis.get("du_total", 0),
@@ -852,8 +893,9 @@ def main():
                 role=role,
                 perfil_efetivo=perfil_efetivo,
                 df=df_f,
-                df_analise=df_analise_f,
-                df_cancelados=df_cancelados_f,
+                # COM MC: exclusao interna + parte excluida em `*_mc`.
+                df_analise=df_analise_com_mc_f,
+                df_cancelados=df_cancelados_com_mc_f,
                 du_decorridos=du_decorridos,
             )
             medias = obter_medias_periodo(
@@ -1199,8 +1241,9 @@ def main():
                 lambda: render_tab_analiticos(
                     df_f,
                     df_sup_f,
-                    df_analise_f,
-                    df_cancelados_f,
+                    # COM MC: listas e busca por ADE a mostram.
+                    df_analise_com_mc_f,
+                    df_cancelados_com_mc_f,
                     perfil=role,
                     reconquista=dados_reconquista,
                     prestamista=dados_prestamista,

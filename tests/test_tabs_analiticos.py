@@ -9,6 +9,8 @@ O Detalhamento de Reconquista tem, alem disso, um render testado via
 ``AppTest``: o escopo (mes selecionado x todos os meses) e um widget, e
 widget fora de um script run real devolve sempre o valor padrao.
 """
+from datetime import date
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -620,3 +622,250 @@ class TestRenderFimRelacionamentoLiga:
         )
         assert at.session_state["fdr_periodo"] == (7, 2026)
         assert "07/2026" in at.warning[0].value
+
+
+# ── Cards das listas Em Analise / Cancelados x Margem Complementar ───
+#
+# Decisao de 10/12/2026: a lista (e o cabecalho) mostram a MC; os cards
+# Valor Total / Ticket Medio / Quantidade sao SEM MC e um 4º card
+# "Margem Compl." traz a parcela MC — so quando ela existe no recorte.
+
+_MC = "MARGEM COMPLEMENTAR"
+
+
+def _pipeline_analiticos(linhas) -> pd.DataFrame:
+    """linhas: (num, subtipo, valor[, classificacao])."""
+    n = len(linhas)
+    df = pd.DataFrame({
+        "CONTRATO_ID": list(range(n)),
+        "NUM_PROPOSTA": [ln[0] for ln in linhas],
+        "DATA_CADASTRO": pd.to_datetime(["2026-12-04"] * n),
+        "LOJA": ["LOJA A"] * n,
+        "REGIAO": ["SUL"] * n,
+        "CONSULTOR": ["ANA"] * n,
+        "grupo_dashboard": ["CONSIGNADO"] * n,
+        "categoria_codigo": ["CONSIG_BMG"] * n,
+        "TIPO_PRODUTO": ["CONSIGNADO BMG"] * n,
+        "SUBTIPO": [ln[1] for ln in linhas],
+        "VALOR": [float(ln[2]) for ln in linhas],
+        "BANCO": ["BMG"] * n,
+        "STATUS_BANCO": ["EM ANALISE"] * n,
+    })
+    if any(len(ln) > 3 for ln in linhas):
+        df["CLASSIFICACAO"] = [ln[3] for ln in linhas]
+    return df
+
+
+def _script_lista_pipeline(df, sub_aba):
+    import streamlit as st  # noqa: F401  (necessario no script isolado)
+
+    from src.dashboard.tabs import analiticos
+
+    if sub_aba == "analise":
+        analiticos._render_detalhamento_em_analise(df)
+    else:
+        analiticos._render_detalhamento_cancelados(df)
+
+
+def _rodar_lista(df, sub_aba, **estado) -> AppTest:
+    at = AppTest.from_function(
+        _script_lista_pipeline,
+        kwargs={"df": df, "sub_aba": sub_aba},
+        default_timeout=30,
+    )
+    for chave, valor in estado.items():
+        at.session_state[chave] = valor
+    at.run()
+    assert not at.exception
+    return at
+
+
+def _metricas_lista(at) -> dict:
+    return {m.label: m.value for m in at.metric}
+
+
+def _lista(at) -> pd.DataFrame:
+    for d in at.dataframe:
+        if "Nº ADE" in d.value.columns:
+            return d.value
+    raise AssertionError("lista de detalhamento nao renderizada")
+
+
+_ANALISE_COM_MC = [
+    ("AN-1", "NOVO", 100), ("AN-2", "REFIN", 200), ("AN-3", "NOVO", 300),
+    ("AN-MC1", _MC, 1000), ("AN-MC2", _MC, 2000),
+]
+
+
+@pytest.mark.unit
+class TestCardsListasPipelineMargemComplementar:
+    def test_em_analise_cards_sem_mc_e_4o_card(self):
+        at = _rodar_lista(_pipeline_analiticos(_ANALISE_COM_MC), "analise")
+        m = _metricas_lista(at)
+        assert m["Valor Total"] == "R$ 600,00"
+        assert m["Ticket Medio"] == "R$ 200,00"
+        assert m["Quantidade"] == "3"
+        assert m["Margem Compl."] == "R$ 3.000,00"
+        assert any(c.value == "2 propostas" for c in at.caption)
+
+    def test_em_analise_lista_e_cabecalho_com_mc(self):
+        at = _rodar_lista(_pipeline_analiticos(_ANALISE_COM_MC), "analise")
+        assert len(_lista(at)) == 5
+        assert "AN-MC1" in set(_lista(at)["Nº ADE"])
+        # Cabecalho = Quantidade (3) + MC (2).
+        assert any(
+            "5 contratos em analise" in md.value for md in at.markdown
+        )
+
+    def test_sem_mc_tres_cards_como_antes(self):
+        sem_mc = [ln for ln in _ANALISE_COM_MC if ln[1] != _MC]
+        at = _rodar_lista(_pipeline_analiticos(sem_mc), "analise")
+        m = _metricas_lista(at)
+        assert list(m) == ["Valor Total", "Ticket Medio", "Quantidade"]
+        assert m["Valor Total"] == "R$ 600,00"
+        assert m["Quantidade"] == "3"
+
+    def test_recorte_so_mc_zera_os_tres_e_mostra_o_4o(self):
+        at = _rodar_lista(
+            _pipeline_analiticos(_ANALISE_COM_MC), "analise",
+            det_analise_sub=_MC,
+        )
+        m = _metricas_lista(at)
+        assert m["Valor Total"] == "R$ 0,00"
+        assert m["Quantidade"] == "0"
+        assert m["Margem Compl."] == "R$ 3.000,00"
+        assert len(_lista(at)) == 2
+
+    def test_cancelados_base_liquida_sem_mc(self):
+        df = _pipeline_analiticos([
+            ("CA-1", "NOVO", 100, "liquido"),
+            ("CA-R", "NOVO", 999, "redigitada"),
+            ("CA-MC", _MC, 1000, "liquido"),
+            ("CA-MCR", _MC, 5000, "redigitada"),
+        ])
+        at = _rodar_lista(df, "cancelados")
+        m = _metricas_lista(at)
+        assert m["Valor Total"] == "R$ 100,00"
+        assert m["Quantidade"] == "1"
+        # MC LIQUIDA: a redigitada MC fica fora, como nos cards.
+        assert m["Margem Compl."] == "R$ 1.000,00"
+        assert any(c.value == "1 proposta" for c in at.caption)
+        # Lista e "Total geral" seguem com MC (4 no bruto).
+        assert len(_lista(at)) == 4
+        assert any(
+            "Total geral: 4 no bruto" in c.value for c in at.caption
+        )
+        assert any(
+            "2 cancelados liquidos" in md.value for md in at.markdown
+        )
+
+    def test_cancelados_sem_mc_tres_cards(self):
+        df = _pipeline_analiticos([("CA-1", "NOVO", 100, "liquido")])
+        at = _rodar_lista(df, "cancelados")
+        assert "Margem Compl." not in _metricas_lista(at)
+
+
+# ── Sub-aba "Margem Complementar" (10/12/2026) ───────────────────────
+#
+# A temporada vigente inteira, logo depois de "Cancelados". Conteúdo
+# (cards, filtros, RLS, CSV, erros) testado em
+# ``test_pages_margem_complementar.py`` § 8; aqui, a navegação: posição,
+# ícone, perfis e carga lazy (a temporada só carrega ao abrir a sub-aba).
+
+def _script_tab_analiticos(perfil):
+    import pandas as pd
+
+    from src.dashboard.tabs.analiticos import render_tab_analiticos
+
+    vazio = pd.DataFrame()
+    render_tab_analiticos(vazio, vazio, vazio, vazio, perfil=perfil)
+
+
+class _HojeMc(date):
+    @classmethod
+    def today(cls):
+        from tests.conftest import MC_HOJE
+
+        return MC_HOJE
+
+
+@pytest.fixture
+def loader_mc_espiao(monkeypatch):
+    """Loader da temporada MC trocado por espião (sem rede), hoje fixo."""
+    from src.dashboard.pages import margem_complementar as mc
+    from tests.conftest import linhas_mc
+
+    chamadas = []
+
+    def _loader(ano_macica):
+        chamadas.append(ano_macica)
+        return linhas_mc(
+            3, cad="2026-11-15", DUPLICIDADE_CLIENTE=False,
+            DISPUTA_ATIVA=False, POSICAO_FILA=1, CHAVE_CLIENTE=1,
+        )
+
+    monkeypatch.setattr(mc, "carregar_margem_complementar_temporada", _loader)
+    monkeypatch.setattr(mc, "date", _HojeMc)
+    return chamadas
+
+
+def _rodar_tab(perfil="admin", escopo=None) -> AppTest:
+    at = AppTest.from_function(
+        _script_tab_analiticos, kwargs={"perfil": perfil},
+        default_timeout=30,
+    )
+    at.session_state["usuario_logado"] = {
+        "nome": "X", "perfil": perfil, "escopo": escopo or [],
+    }
+    at.run()
+    assert not at.exception
+    return at
+
+
+def _opcoes_subnav(at) -> list:
+    grupo = at.button_group(key="nav_analiticos")
+    return [o.content for o in grupo.proto.options]
+
+
+@pytest.mark.unit
+class TestSubAbaMargemComplementarNavegacao:
+    @pytest.mark.parametrize(
+        "perfil,escopo",
+        [("admin", None), ("gestor", None),
+         ("gerente_comercial", ["SUL"]), ("supervisor", ["L1"]),
+         ("consultor", ["C1"])],
+    )
+    def test_logo_depois_de_cancelados_para_todos_os_perfis(
+        self, loader_mc_espiao, perfil, escopo
+    ):
+        opcoes = _opcoes_subnav(_rodar_tab(perfil, escopo))
+        assert "Margem Complementar" in opcoes
+        assert opcoes.index("Margem Complementar") == (
+            opcoes.index("Cancelados") + 1
+        )
+
+    def test_icone_material_valido(self):
+        from streamlit.material_icon_names import ALL_MATERIAL_ICONS
+
+        from src.dashboard.tabs.analiticos import _ICONES_ANALITICOS
+
+        assert _ICONES_ANALITICOS["Margem Complementar"] == "hourglass_top"
+        assert set(_ICONES_ANALITICOS.values()) <= ALL_MATERIAL_ICONS
+
+    def test_carga_lazy_so_ao_abrir_a_subaba(self, loader_mc_espiao):
+        at = _rodar_tab()
+        # sub-aba padrão (Propostas Pagas): a temporada não é carregada
+        assert loader_mc_espiao == []
+        at.button_group(key="nav_analiticos").set_value("Em Analise").run()
+        at.button_group(key="nav_analiticos").set_value("Cancelados").run()
+        assert loader_mc_espiao == []
+
+        at.button_group(key="nav_analiticos").set_value(
+            "Margem Complementar"
+        ).run()
+        assert not at.exception and not at.error
+        # temporada padrão de 07/12/2026 = 2026/27 (ano da maciça 2027)
+        assert loader_mc_espiao == [2027]
+        assert {m.label for m in at.metric} == {
+            "Digitados", "Em análise", "Pagos", "Cancelados líquidos",
+        }

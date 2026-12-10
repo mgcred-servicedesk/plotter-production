@@ -1,9 +1,11 @@
 """
-Testes do helper puro ``_card_contexto`` de
-``src/dashboard/ui/kpi_cards_reforma.py``.
+Testes dos cards de ``src/dashboard/ui/kpi_cards_reforma.py`` e
+``src/dashboard/ui/kpi_cards.py``: o helper puro ``_card_contexto`` e o
+HTML dos cards Em Análise / Cancelados (linhas em branco e a nota "Não
+inclui Margem Complementar", decisão de 10/12/2026).
 
-Streamlit importa em modo bare (sem servidor); o helper é uma função
-pura de string e não chama ``st.*``.
+Streamlit importa em modo bare (sem servidor); ``st.markdown`` é trocado
+por um espião que captura o HTML.
 """
 import pytest
 
@@ -42,7 +44,8 @@ class TestContextoSemLinhaEmBranco:
     Uma linha so de espacos encerra o bloco HTML do markdown; o resto
     do card (recuado 4+ espacos) vira bloco de codigo na tela. Era o
     que acontecia fora da temporada da Margem Complementar: as linhas
-    "dos quais MC" viravam "" numa linha propria.
+    MC (entao "dos quais MC", hoje a nota "Nao inclui") viravam "" numa
+    linha propria.
     """
 
     @staticmethod
@@ -91,6 +94,77 @@ class TestContextoSemLinhaEmBranco:
         ]
         assert brancas == []
 
-    def test_linha_mc_so_com_mc(self, monkeypatch):
-        assert "dos quais MC" not in self._html(monkeypatch, 0, 0)
-        assert self._html(monkeypatch, 3, 2).count("dos quais MC") == 2
+    def test_nota_mc_so_com_mc(self, monkeypatch):
+        """Fora da temporada (MC = 0) nada aparece; com MC, uma nota por
+        card com a parte EXCLUIDA (chaves ``*_mc``), formato
+        "Nao inclui Margem Complementar (N · R$ X)"."""
+        sem = self._html(monkeypatch, 0, 0)
+        assert "Margem Complementar" not in sem
+        com = self._html(monkeypatch, 3, 2)
+        assert com.count("Não inclui Margem Complementar") == 2
+        assert "Não inclui Margem Complementar (3 · R&#36; 3,0K)" in com
+        assert "Não inclui Margem Complementar (2 · R&#36; 2,0K)" in com
+        # O texto antigo ("dos quais MC") nao volta.
+        assert "dos quais" not in com
+
+    @pytest.mark.parametrize(
+        "qtd_analise_mc,qtd_cancel_mc,esperado",
+        [(3, 0, "(3 · "), (0, 2, "(2 · ")],
+        ids=["so-analise", "so-cancel"],
+    )
+    def test_nota_so_no_card_com_mc(
+        self, monkeypatch, qtd_analise_mc, qtd_cancel_mc, esperado
+    ):
+        html = self._html(monkeypatch, qtd_analise_mc, qtd_cancel_mc)
+        assert html.count("Não inclui Margem Complementar") == 1
+        assert f"Não inclui Margem Complementar {esperado}" in html
+
+
+@pytest.mark.unit
+class TestCardsSemPagosNotaMc:
+    """Cards Em Análise / Cancelados de ``ui/kpi_cards.py`` (ramo "sem
+    pagos" do ``app.py``): mesma nota "Não inclui", só com MC > 0."""
+
+    @staticmethod
+    def _html(monkeypatch, card, kpis):
+        from src.dashboard.ui import kpi_cards as mod
+
+        capturado = []
+        monkeypatch.setattr(
+            mod.st, "markdown", lambda body, **_k: capturado.append(body)
+        )
+        getattr(mod, card)(kpis)
+        assert len(capturado) == 1
+        return capturado[0]
+
+    def test_em_analise_com_mc(self, monkeypatch):
+        html = self._html(monkeypatch, "_card_em_analise", {
+            "valor_analise": 1000.0, "qtd_analise": 4,
+            "qtd_analise_mc": 3, "valor_analise_mc": 3000.0,
+        })
+        assert "Não inclui Margem Complementar (3 · R&#36; 3,0K)" in html
+        assert "\n" not in html  # HTML em linha unica
+
+    def test_em_analise_sem_mc(self, monkeypatch):
+        html = self._html(monkeypatch, "_card_em_analise", {
+            "valor_analise": 1000.0, "qtd_analise": 4,
+            "qtd_analise_mc": 0, "valor_analise_mc": 0,
+        })
+        assert "Margem Complementar" not in html
+
+    def test_cancelados_com_mc(self, monkeypatch):
+        html = self._html(monkeypatch, "_card_cancelados", {
+            "valor_cancelados": 500.0, "qtd_cancelados": 2,
+            "indice_perda": 10.0, "qtd_redigitadas": 1,
+            "qtd_recuperadas": 0,
+            "qtd_cancelados_mc": 2, "valor_cancelados_mc": 2000.0,
+        })
+        assert "Não inclui Margem Complementar (2 · R&#36; 2,0K)" in html
+        assert "1 redigitada" in html
+
+    def test_cancelados_sem_mc(self, monkeypatch):
+        html = self._html(monkeypatch, "_card_cancelados", {
+            "valor_cancelados": 500.0, "qtd_cancelados": 2,
+            "indice_perda": 10.0,
+        })
+        assert "Margem Complementar" not in html

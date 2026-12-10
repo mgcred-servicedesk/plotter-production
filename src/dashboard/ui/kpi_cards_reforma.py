@@ -108,28 +108,36 @@ def mensagem_regra_mix(regra: Dict) -> str:
     return f"Já bateu: {batidos} · Falta: {faltas}"
 
 
-# ── Margem Complementar (MC) — sub-indicador "dos quais MC" ──────────
-# Usado nos cards Em Analise / Cancelados (aqui e em ``ui/kpi_cards.py``),
-# na aba Em Analise, nas paginas de detalhe e na assertividade. So aparece
-# com qtd MC > 0: fora da temporada nada muda na tela. Regra em
-# business-rules.md § "Margem Complementar (temporada)".
+# ── Margem Complementar (MC) — nota "Não inclui" ─────────────────────
+# Desde 10/12/2026 a MC sai do pipeline geral: os cards Em Analise e
+# Cancelados (aqui, em ``ui/kpi_cards.py`` e nas paginas de detalhe)
+# mostram o total SEM MC e uma nota discreta com a parte excluida — as
+# chaves ``*_mc`` de ``calcular_kpis_analise`` /
+# ``calcular_kpis_cancelados``. So aparece com qtd MC > 0: fora da
+# temporada nada muda na tela. Regra em business-rules.md § "Margem
+# Complementar (temporada)".
 LEGENDA_MARGEM_COMPLEMENTAR = (
-    "**MC** = Margem Complementar, que aguarda a maciça jan→fev; "
-    "o pipeline mostra só os últimos 30 dias de digitação."
+    "A Margem Complementar é acompanhada na página Acompanhamento MC; "
+    "a nota conta só os últimos 30 dias de digitação."
 )
 
+# Estilo discreto da nota dentro do HTML dos cards (mesmo tom do texto
+# auxiliar de ``ui/prioridades_acao.py``).
+ESTILO_NOTA_MC = "font-size:11px; color:var(--mg-text-muted);"
 
-def texto_dos_quais_mc(qtd: int, valor: float) -> str:
-    """``dos quais MC: 1.008 · R&#36; 1,9M`` — parcela MC de um total.
 
-    Para HTML/markdown (cards, ``st.caption``): ``$`` vira ``&#36;``
-    porque dois valores em moeda na mesma linha de markdown viram LaTeX.
-    Sem virgula fora do valor — nao passa por ``_card_contexto``, mas
-    fica seguro se passar a passar.
+def texto_nao_inclui_mc(qtd: int, valor: float) -> str:
+    """``Não inclui Margem Complementar (1.008 · R&#36; 1,9M)``.
+
+    ``qtd``/``valor`` sao a MC EXCLUIDA do total do card (chaves
+    ``*_mc``). Para HTML/markdown (cards, ``st.caption``): ``$`` vira
+    ``&#36;`` porque dois valores em moeda na mesma linha de markdown
+    viram LaTeX. Sem virgula fora do valor — nao passa por
+    ``_card_contexto``, mas fica seguro se passar a passar.
     """
     return (
-        f"dos quais MC: {formatar_numero(qtd)} · "
-        f"{formatar_moeda_compacta(valor)}"
+        f"Não inclui Margem Complementar ({formatar_numero(qtd)} · "
+        f"{formatar_moeda_compacta(valor)})"
     ).replace("$", "&#36;")
 
 
@@ -317,21 +325,22 @@ def render_kpis_contexto(
     qtd_analise = kpis_analise.get("qtd_analise", 0)
     valor_cancel = kpis_cancel.get("valor_cancelados", 0)
     indice_perda = kpis_cancel.get("indice_perda", 0)
-    # "Dos quais MC": parcela ja contida no total. `.get` com 0 porque o
-    # cache de pipeline de uma sessao viva pode ter o dict sem as chaves.
+    # Margem Complementar EXCLUIDA dos totais acima (decisao 10/12/2026)
+    # — nota "Nao inclui". `.get` com 0 porque o cache de pipeline de uma
+    # sessao viva pode ter o dict sem as chaves.
     qtd_analise_mc = int(kpis_analise.get("qtd_analise_mc", 0) or 0)
     valor_analise_mc = kpis_analise.get("valor_analise_mc", 0) or 0
     qtd_cancel_mc = int(kpis_cancel.get("qtd_cancelados_mc", 0) or 0)
     valor_cancel_mc = kpis_cancel.get("valor_cancelados_mc", 0) or 0
     linha_analise_mc = (
-        f'<span style="font-size:12px;">'
-        f"{texto_dos_quais_mc(qtd_analise_mc, valor_analise_mc)}</span><br>"
+        f'<span style="{ESTILO_NOTA_MC}">'
+        f"{texto_nao_inclui_mc(qtd_analise_mc, valor_analise_mc)}</span><br>"
         if qtd_analise_mc > 0
         else ""
     )
     linha_cancel_mc = (
-        f'<span style="font-size:12px;">'
-        f"{texto_dos_quais_mc(qtd_cancel_mc, valor_cancel_mc)}</span><br>"
+        f'<span style="{ESTILO_NOTA_MC}">'
+        f"{texto_nao_inclui_mc(qtd_cancel_mc, valor_cancel_mc)}</span><br>"
         if qtd_cancel_mc > 0
         else ""
     )
@@ -421,7 +430,7 @@ def render_kpis_contexto(
     cor_churn, emoji_churn, nivel_churn = get_churn_status(indice_perda)
     mostrar_medias = pode_ver("cards_medias_consultor_loja", perfil)
 
-    # As linhas MC vao COLADAS na linha anterior, nunca numa linha
+    # As notas MC vao COLADAS na linha anterior, nunca numa linha
     # propria: fora da temporada sao "" e uma linha so de espacos
     # encerra o bloco HTML do markdown — o resto do card (recuado 4+
     # espacos) vira bloco de codigo na tela.

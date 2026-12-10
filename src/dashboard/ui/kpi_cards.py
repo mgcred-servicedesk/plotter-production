@@ -22,8 +22,9 @@ from src.dashboard.formatters import (
 )
 from src.dashboard.components.divisor import divisor
 from src.dashboard.ui.kpi_cards_reforma import (
+    ESTILO_NOTA_MC,
     LEGENDA_MARGEM_COMPLEMENTAR,
-    texto_dos_quais_mc,
+    texto_nao_inclui_mc,
 )
 
 # ═══════════════════════════════════════════════════════
@@ -223,12 +224,14 @@ def _card_em_analise(kpis_analise: Dict) -> None:
         return formatar_moeda(v).replace("$", "&#36;")
 
     qtd_fmt = f"{qtd:,}".replace(",", ".")
-    # "Dos quais MC" no mesmo formato do contexto de redigitadas do card
-    # Cancelados (<br><small>), so quando ha MC no pipeline.
+    # Nota "Nao inclui Margem Complementar" (a MC EXCLUIDA do total,
+    # decisao 10/12/2026) no mesmo formato do contexto de redigitadas do
+    # card Cancelados (<br><small>), so quando ha MC no pipeline.
     qtd_mc = int(kpis_analise.get("qtd_analise_mc", 0) or 0)
     valor_mc = kpis_analise.get("valor_analise_mc", 0) or 0
     nota_mc = (
-        f"<br><small>{texto_dos_quais_mc(qtd_mc, valor_mc)}</small>"
+        f'<br><small style="{ESTILO_NOTA_MC}">'
+        f"{texto_nao_inclui_mc(qtd_mc, valor_mc)}</small>"
         if qtd_mc > 0
         else ""
     )
@@ -301,11 +304,14 @@ def _card_cancelados(kpis_cancel: Dict) -> None:
             f"<br><small>&#8722; {' &#183; '.join(partes)} "
             f"fora da conta</small>"
         )
+    # Nota "Nao inclui Margem Complementar": MC liquida EXCLUIDA do
+    # valor/qtd/churn acima (decisao 10/12/2026), so com MC > 0.
     qtd_mc = int(kpis_cancel.get("qtd_cancelados_mc", 0) or 0)
     if qtd_mc > 0:
         valor_mc = kpis_cancel.get("valor_cancelados_mc", 0) or 0
         contexto += (
-            f"<br><small>{texto_dos_quais_mc(qtd_mc, valor_mc)}</small>"
+            f'<br><small style="{ESTILO_NOTA_MC}">'
+            f"{texto_nao_inclui_mc(qtd_mc, valor_mc)}</small>"
         )
     footer_qtd = (
         f'<span class="mg-prod-footer-meta">'

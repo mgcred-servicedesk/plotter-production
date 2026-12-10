@@ -306,10 +306,42 @@ def linhas_mc(
     return pd.DataFrame(base)
 
 
+def marcar_mc(df):
+    """``marcar_superadas_mesmo_consultor`` sobre o frame INTEIRO.
+
+    Faz o que a pagina faz logo apos a carga (antes do RLS, dos filtros e
+    do fechamento): o frame passado aqui e a temporada inteira do teste.
+
+    - Frame que ja traz ``SUPERADA_MESMO_CONSULTOR`` (teste que fixa a
+      marca a mao) e None/vazio passam intactos.
+    - Sem ``CHAVE_CLIENTE`` (testes do funil que nao precisam de cliente,
+      so com as 15 colunas da 160): a marca roda de verdade com a chave
+      nula — e a regra diz que cliente sem chave nunca e superado, entao
+      nenhuma linha sai marcada. So a marca entra no frame devolvido.
+    """
+    from src.dashboard.kpis.margem_complementar import (
+        COL_CHAVE_CLIENTE,
+        COL_SUPERADA,
+        marcar_superadas_mesmo_consultor,
+    )
+
+    if df is None or df.empty or COL_SUPERADA in df.columns:
+        return df
+    if COL_CHAVE_CLIENTE in df.columns:
+        return marcar_superadas_mesmo_consultor(df)
+    sem_chave = df.assign(
+        **{COL_CHAVE_CLIENTE: pd.array([pd.NA] * len(df), dtype="Int64")}
+    )
+    marca = marcar_superadas_mesmo_consultor(sem_chave)[COL_SUPERADA]
+    return df.assign(**{COL_SUPERADA: marca.to_numpy()})
+
+
 def fechar_mc(df, y=MC_Y_ATUAL, hoje=MC_HOJE):
-    """``aplicar_fechamento_temporada`` com a observacao de referencia."""
+    """``marcar_mc`` + ``aplicar_fechamento_temporada`` com a observacao
+    de referencia (a ordem da pagina: marca na temporada inteira, depois
+    o fechamento)."""
     from src.dashboard.kpis.margem_complementar import (
         aplicar_fechamento_temporada,
     )
 
-    return aplicar_fechamento_temporada(df, y, hoje)
+    return aplicar_fechamento_temporada(marcar_mc(df), y, hoje)

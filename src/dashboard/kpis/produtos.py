@@ -17,8 +17,6 @@ from src.config.settings import (  # noqa: F401  (PACK_SPLIT_LABELS reexportado)
     PACK_SPLIT_LABELS,
 )
 from src.dashboard.kpis.gerais import (
-    COL_FLAG_MARGEM_COMPLEMENTAR,
-    mascara_margem_complementar,
     mascaras_aceleradores,
     contar_consultores,
     excluir_supervisores,
@@ -112,58 +110,6 @@ def separar_portabilidade(df: pd.DataFrame) -> pd.DataFrame:
         return out
     mask = out["categoria_codigo"] == "PORTABILIDADE"
     out.loc[mask, COL_PRODUTO_DETALHADO] = ROTULO_PORTABILIDADE
-    return out
-
-
-# Rotulo proprio da Margem Complementar nos quadros por PRODUTO_DETALHADO
-# que a separam do consignado (Digitacao do Ultimo Dia, Analise por
-# Produto, Cancelados por Produto). Nao colide com nenhum valor que
-# ``PRODUTO_DETALHADO`` assume hoje: ``grupo_dashboard`` (CNC, SAQUE, CLT,
-# CONSIGNADO, PACK), ``PACK_SPLIT_LABELS`` (FGTS, ANT. DE BENEF., CNC
-# 13º), ``PACK_LABEL_AGREGADO``, ``ROTULO_PORTABILIDADE`` nem os
-# ``tipo`` de produto em maiusculas de ``rotular_produto_sem_grupo``
-# (nenhum contem "MARGEM" — conferido na base em 07/12/2026). O ponto
-# final abreviado o distingue de qualquer subtipo/tipo cru.
-ROTULO_MARGEM_COMPLEMENTAR = "MARGEM COMPL."
-
-# Valor de ``PRODUTO_DETALHADO`` de onde a MC sai. ``grupo_dashboard`` da
-# categoria CONSIG_BMG (database/schema.sql); sem renomeacao em
-# ``NOMES_DISPLAY_PRODUTO``.
-_ROTULO_CONSIGNADO = "CONSIGNADO"
-
-
-def separar_margem_complementar(df: pd.DataFrame) -> pd.DataFrame:
-    """Rotula a Margem Complementar como coluna propria em ``PRODUTO_DETALHADO``.
-
-    Irma de :func:`separar_portabilidade`, mesmo contrato: espera o df ja
-    passado por ``adicionar_produto_detalhado``; copia defensiva; sem
-    ``PRODUTO_DETALHADO`` ou sem criterio de MC (coluna ``SUBTIPO`` ou
-    flag ``eh_margem_complementar`` — ver
-    :func:`~src.dashboard.kpis.gerais.mascara_margem_complementar`)
-    devolve copia inalterada.
-
-    So linhas hoje rotuladas ``CONSIGNADO`` passam a
-    ``MARGEM COMPL.``: a MC "sai do CONSIGNADO" e nunca e puxada de
-    outro grupo. **Portabilidade tem precedencia**: linha com
-    ``categoria_codigo == 'PORTABILIDADE'`` fica de fora mesmo que seja
-    MC, e uma linha ja rotulada ``PORTABILIDADE`` nao e ``CONSIGNADO``
-    — entao a ordem de chamada das duas funcoes nao muda o resultado.
-
-    Uso restrito aos quadros por produto sem meta. Metas e pontuacao
-    **nao** mudam: MC segue em CONSIGNADO em toda visao que compara com
-    meta (ver business-rules.md § "Margem Complementar (temporada)").
-    """
-    out = df.copy()
-    if COL_PRODUTO_DETALHADO not in out.columns or not (
-        "SUBTIPO" in out.columns or COL_FLAG_MARGEM_COMPLEMENTAR in out.columns
-    ):
-        return out
-    mask = mascara_margem_complementar(out) & (
-        out[COL_PRODUTO_DETALHADO] == _ROTULO_CONSIGNADO
-    )
-    if "categoria_codigo" in out.columns:
-        mask &= out["categoria_codigo"] != "PORTABILIDADE"
-    out.loc[mask, COL_PRODUTO_DETALHADO] = ROTULO_MARGEM_COMPLEMENTAR
     return out
 
 

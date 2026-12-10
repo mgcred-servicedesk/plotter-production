@@ -544,8 +544,9 @@ class TestDigitacaoDetalheFallbackCategoria:
 class TestDigitacaoDetalheFlagMargemComplementar:
     """A flag ``eh_margem_complementar`` (migration 159) chega ao frame.
 
-    Sem ela o quadro "Digitacao do Ultimo Dia" nao separa a MC
-    (``separar_margem_complementar`` so ve SUBTIPO ou a flag).
+    Sem ela a Margem Complementar nao sai da digitacao do detalhe do card
+    Em Analise ("Digitacao do Ultimo Dia" e "Ultimos 7 Dias"):
+    ``excluir_margem_complementar`` so ve SUBTIPO ou a flag.
     """
 
     @pytest.fixture(autouse=True)

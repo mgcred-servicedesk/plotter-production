@@ -650,6 +650,9 @@ class TestCalcularAssertividadeConsultores:
         assert r["assertividade_org"] == 100.0
         assert r["total_redigitadas"] == 0
         assert r["por_consultor"].empty
+        # O recorte "das quais MC" de 07/12/2026 foi removido em 10/12.
+        assert "total_propostas_mc" not in r
+        assert "total_redigitadas_mc" not in r
 
     def test_por_consultor(self):
         # Pagas: A=2, B=1
@@ -1390,6 +1393,40 @@ class TestObterKpisPipelinePeriodo:
         assert isinstance(cache, dict)
         assert set(cache.keys()) == set(KpisPipeline._fields)
         assert len(cache) == 2
+
+    def test_frames_com_mc_saem_sem_mc_e_com_a_parte_excluida(
+        self, df_escopo_a
+    ):
+        # Contrato com o app (10/12/2026): os frames chegam COM a Margem
+        # Complementar, pagos inclusive; a exclusao e interna.
+        mc = "MARGEM COMPLEMENTAR"
+        df = df_escopo_a.assign(SUBTIPO=["NOVO", "NOVO", mc])  # 300 MC paga
+        df_analise = pd.DataFrame({
+            "VALOR": [200.0, 700.0], "SUBTIPO": ["NOVO", mc],
+        })
+        df_canc = pd.DataFrame({
+            "VALOR": [100.0, 900.0],
+            "SUBTIPO": ["NOVO", mc],
+            "CLASSIFICACAO": ["liquido", "liquido"],
+        })
+        ss = {}
+        kwargs = _kwargs_pipeline(ss, df, _PERFIL_A)
+        kwargs.update(df_analise=df_analise, df_cancelados=df_canc)
+        analise, cancel = obter_kpis_pipeline_periodo(**kwargs)
+
+        assert analise["valor_analise"] == pytest.approx(200.0)
+        assert analise["qtd_analise"] == 1
+        assert analise["valor_analise_mc"] == pytest.approx(700.0)
+        assert analise["qtd_analise_mc"] == 1
+        # digitado sem MC = 1500 pagos + 200 analise.
+        assert analise["variacao_analise"] == pytest.approx(200 / 1700 * 100)
+
+        assert cancel["valor_cancelados"] == pytest.approx(100.0)
+        assert cancel["qtd_cancelados"] == 1
+        assert cancel["valor_cancelados_mc"] == pytest.approx(900.0)
+        assert cancel["qtd_cancelados_mc"] == 1
+        # 1 / (2 pagos + 1 cancelado + 1 analise), todos sem MC.
+        assert cancel["indice_perda"] == pytest.approx(25.0)
 
 
 @pytest.mark.unit

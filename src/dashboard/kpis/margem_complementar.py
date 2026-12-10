@@ -17,12 +17,20 @@ Prestamista ja vem fora. Da migration 161: `DUPLICIDADE_CLIENTE` (bool),
 `CHAVE_CLIENTE` (Int64 opaco — so para contar clientes distintos, NUNCA
 sai em retorno destinado a tela).
 
+`SUPERADA_MESMO_CONSULTOR` (bool) NAO vem do loader: e gravada por
+`marcar_superadas_mesmo_consultor` (passo 0 abaixo).
+
 ## O fluxo
 
+0. `marcar_superadas_mesmo_consultor` sobre a temporada INTEIRA, logo
+   apos a carga — antes do RLS, dos filtros e do fechamento. A marca e
+   propriedade da proposta: recortar por loja/consultor nao pode mudar
+   quem e superada. Toda funcao do funil exige a coluna.
 1. `aplicar_fechamento_temporada` valida o frame e grava `STATUS_FINAL`
    (temporada fechada: ABERTO vira CANCELADO). Toda funcao de agregacao
    exige `STATUS_FINAL` — e a prova de que a validacao rodou.
-2. `funil_por_safra` / `totais_funil` / `quebra_temporada`: o funil.
+2. `funil_por_safra` / `totais_funil` / `quebra_temporada`: o funil
+   (inclui superadas e a assertividade de digitacao).
 3. `comparativo_temporadas`: digitacao ate a mesma data x temporada
    anterior + conversao final da anterior.
 4. `prever_pagamentos`: faixa do que ainda deve pagar, com a taxa da
@@ -43,7 +51,9 @@ cancelados, porque hoje eles ja sao.
 
 `STATUS_MC` fora de PAGO/CANCELADO/ABERTO (LIQUIDADA, nulo, valor
 desconhecido), `REDIGITADA_TEMPORADA` nula, `DATA_CADASTRO` nula ou fora
-da janela da temporada -> `ValueError`. Nunca contar errado.
+da janela da temporada -> `ValueError`. Funil sem a coluna
+`SUPERADA_MESMO_CONSULTOR` (ou com ela nula) -> `ValueError`: nunca
+assumir "nenhuma superada". Nunca contar errado.
 
 Ver docs/agents/business-rules.md § "Margem Complementar (temporada)".
 """
@@ -52,7 +62,10 @@ import logging
 from datetime import date
 from typing import Dict, List, Optional, Tuple
 
+import numpy as np
 import pandas as pd
+
+from src.shared.texto import normalizar_nome
 
 logger = logging.getLogger(__name__)
 
@@ -84,8 +97,11 @@ VOLUME_MINIMO_SAFRA = 100
 SAFRAS_MINIMAS_FAIXA = 2
 
 # Metricas do funil (mesmas colunas em funil_por_safra, quebra_temporada
-# e mesmas chaves em totais_funil).
-COLS_METRICAS = [
+# e mesmas chaves em totais_funil), em dois grupos com papeis distintos:
+# as SOMAVEIS (contagem e R$, somadas por safra/grupo/total) e as RAZOES
+# (calculadas DEPOIS da agregacao, nunca somadas; NaN/None sem base).
+# Quem precisa separar usa os dois grupos — nunca a posicao na lista.
+COLS_METRICAS_SOMA = [
     "digitados_qtd",
     "digitados_valor",
     "pagos_qtd",
@@ -93,12 +109,26 @@ COLS_METRICAS = [
     "cancelados_liq_qtd",
     "cancelados_liq_valor",
     "cancelados_redig_qtd",
+    # Valor dos redigitados (10/12/2026): fecha a conta em R$ com os
+    # digitados.
+    "cancelados_redig_valor",
     "cancelados_fechamento_qtd",
     "abertos_qtd",
     "abertos_valor",
+    # Assertividade de digitacao (10/12/2026): propostas superadas pelo
+    # MESMO consultor (qualquer status) e, delas, as ainda abertas (so
+    # informativo: abertos e previsao nao mudam).
+    "superadas_qtd",
+    "superadas_valor",
+    "abertos_superados_qtd",
+    "abertos_superados_valor",
+]
+COLS_METRICAS_RAZAO = [
     "conversao_qtd",
     "conversao_valor",
+    "assertividade_digitacao",
 ]
+COLS_METRICAS = [*COLS_METRICAS_SOMA, *COLS_METRICAS_RAZAO]
 COLS_FUNIL = ["safra", "rotulo_safra", *COLS_METRICAS]
 
 # Baldes do mes de pagamento, relativos ao ano Y da macica.
@@ -140,6 +170,20 @@ COLS_DUPLICIDADE_161 = (
     COL_DUPLICIDADE, COL_DISPUTA, COL_POSICAO_FILA, COL_CHAVE_CLIENTE,
 )
 COL_POSICAO_EXIBIDA = "POSICAO_FILA_EXIBIDA"
+
+# Assertividade de digitacao (decisao de 10/12/2026): True = existe OUTRA
+# proposta MC da temporada, do mesmo cliente e do mesmo consultor, que vem
+# DEPOIS desta na ordem da Regra C. Gravada por
+# `marcar_superadas_mesmo_consultor` sobre a temporada inteira.
+COL_SUPERADA = "SUPERADA_MESMO_CONSULTOR"
+COLS_MARCA_SUPERADA = (
+    COL_CHAVE_CLIENTE,
+    "CONSULTOR",
+    "DATA_CADASTRO",
+    "CONTRATO_ID",
+    "ID",
+    COL_STATUS_MC,
+)
 
 # Decisao A (07/12/2026): a posicao na fila so e EXIBIDA para proposta
 # viva em disputa ativa (>= 2 consultores/lojas entre as vivas do
@@ -313,6 +357,125 @@ def _exigir_fechada(df: pd.DataFrame, nome: str) -> None:
         )
 
 
+# ── Assertividade de digitacao: proposta superada pelo mesmo consultor ─
+#
+# Decisao de 10/12/2026: o consultor que refaz a MC do mesmo cliente errou
+# a digitacao anterior. Refeita por OUTRO consultor nao conta aqui — ja
+# aparece como "possivel duplicidade". O casamento e pelo NOME do cliente
+# (CHAVE_CLIENTE opaca da migration 161, sem CPF/beneficio na base):
+# homonimos e cliente com mais de um beneficio podem gerar falso positivo,
+# entao a marca e um indicio para conferencia, nao uma afirmacao.
+
+def marcar_superadas_mesmo_consultor(df: pd.DataFrame) -> pd.DataFrame:
+    """Copia do frame com `SUPERADA_MESMO_CONSULTOR` (bool).
+
+    True = existe OUTRA proposta MC no frame, do mesmo cliente
+    (`CHAVE_CLIENTE` igual e nao nula) e do mesmo consultor (`CONSULTOR`
+    por `normalizar_nome`), que vem DEPOIS desta na ordem da Regra C
+    (migration 160): `(DATA_CADASTRO, cancelado antes de vivo,
+    CONTRATO_ID, ID)`, com o status do BANCO (`STATUS_MC`, como a 160) —
+    nunca o `STATUS_FINAL` do fechamento. Qualquer status, dos dois lados.
+    Sempre que a marca e True, a Regra C tambem marca a proposta
+    (`REDIGITADA_TEMPORADA`): a ordem e a mesma, so a particao e menor.
+
+    Chamar sobre a temporada INTEIRA, logo apos a carga — antes do RLS,
+    dos filtros e de `aplicar_fechamento_temporada` (que a pagina aplica
+    ja no recorte). A marca e propriedade da proposta: calculada num
+    recorte, perderia a proposta posterior que ficou de fora (ex.: o
+    consultor refez a MC em outra loja).
+
+    Nunca casam: `CHAVE_CLIENTE` nula (cliente sem nome) e consultor
+    nulo/vazio — nome ausente nao e "o mesmo consultor" (contrato de
+    `normalizar_nome`). Nao loga nem devolve nada derivado da chave alem
+    da propria marca.
+
+    Levanta ValueError (frame com linhas): coluna de `COLS_MARCA_SUPERADA`
+    ausente; `DATA_CADASTRO` ou `STATUS_MC` nulo numa linha que entra na
+    comparacao (a ordem ficaria indefinida). Frame vazio/None -> frame
+    vazio com a coluna (como `aplicar_fechamento_temporada`: sem linha,
+    nao ha proposta a classificar errado). Nao muta a entrada.
+    """
+    nome = "marcar_superadas_mesmo_consultor"
+    if df is None or df.empty:
+        cols = list(df.columns) if df is not None else []
+        out = pd.DataFrame(columns=cols) if df is None else df.copy()
+        out[COL_SUPERADA] = pd.Series(dtype=bool)
+        return out
+    faltando = [c for c in COLS_MARCA_SUPERADA if c not in df.columns]
+    if faltando:
+        raise ValueError(
+            f"{nome}: colunas ausentes no frame: {faltando} — sem elas nao "
+            "da para dizer que nenhuma proposta foi superada."
+        )
+
+    out = df.copy()
+    n = len(out)
+    marca = np.zeros(n, dtype=bool)
+
+    # Posicional (reset_index): o indice da entrada pode repetir.
+    chave = out[COL_CHAVE_CLIENTE].astype("Int64").reset_index(drop=True)
+    cons = normalizar_nome(out["CONSULTOR"]).reset_index(drop=True)
+    cons = cons.where(cons.notna() & (cons != ""))
+    elegivel = chave.notna() & cons.notna()
+    if not elegivel.any():
+        out[COL_SUPERADA] = marca
+        return out
+
+    # Dia, como a coluna DATE da 160 (hora nao desempata).
+    cad = (
+        pd.to_datetime(out["DATA_CADASTRO"]).dt.normalize()
+        .reset_index(drop=True)
+    )
+    status = out[COL_STATUS_MC].reset_index(drop=True)
+    sem_ordem = elegivel & (cad.isna() | status.isna())
+    if sem_ordem.any():
+        raise ValueError(
+            f"{nome}: {int(sem_ordem.sum())} linha(s) com DATA_CADASTRO "
+            "ou STATUS_MC nulo — a ordem da Regra C fica indefinida."
+        )
+
+    base = pd.DataFrame(
+        {
+            "pos": np.arange(n),
+            "chave": chave,
+            "cons": cons,
+            "cad": cad,
+            # False (cancelado) ordena antes de True (vivo): o cancelado
+            # do dia vem antes da proposta viva do mesmo dia (160).
+            "vivo": status != STATUS_CANCELADO,
+            "contrato": out["CONTRATO_ID"].reset_index(drop=True),
+            "id": out["ID"].reset_index(drop=True),
+        }
+    )[elegivel]
+    base = base.sort_values(
+        ["chave", "cons", "cad", "vivo", "contrato", "id"],
+        na_position="last",
+    )
+    # cumcount de tras para frente: 0 = a ultima do par cliente+consultor;
+    # > 0 = ha outra depois dela.
+    depois = base.groupby(["chave", "cons"], sort=False).cumcount(
+        ascending=False
+    )
+    marca[base["pos"].to_numpy()[(depois > 0).to_numpy()]] = True
+    out[COL_SUPERADA] = marca
+    return out
+
+
+def _exigir_marca(df: pd.DataFrame, nome: str) -> None:
+    """O funil exige a marca de superadas — nunca assume "nenhuma"."""
+    if COL_SUPERADA not in df.columns:
+        raise ValueError(
+            f"{nome}: frame sem {COL_SUPERADA} — aplique "
+            "marcar_superadas_mesmo_consultor na temporada INTEIRA, logo "
+            "apos a carga (antes do RLS, dos filtros e do fechamento)."
+        )
+    nulos = df[COL_SUPERADA].isna()
+    if nulos.any():
+        raise ValueError(
+            f"{nome}: {COL_SUPERADA} nula em {int(nulos.sum())} linha(s)."
+        )
+
+
 # ── Funil ──────────────────────────────────────────────────────────────
 
 def _razao(num: float, den: float) -> Optional[float]:
@@ -320,9 +483,15 @@ def _razao(num: float, den: float) -> Optional[float]:
 
 
 def _indicadores(df: pd.DataFrame) -> pd.DataFrame:
-    """Colunas 0/1 e valor por estado final (frame ja validado)."""
+    """Colunas 0/1 e valor por estado final (frame ja validado e marcado).
+
+    Superada conta em qualquer status; `abertos_superados_*` e o
+    subconjunto ainda ABERTO (`STATUS_FINAL`), so informativo — a
+    superada aberta continua em `abertos_*` (decisao de 10/12/2026).
+    """
     st = df[COL_STATUS_FINAL]
     redig = df[COL_REDIGITADA].astype(bool)
+    sup = df[COL_SUPERADA].astype(bool)
     valor = pd.to_numeric(df["VALOR"], errors="coerce").fillna(0.0)
     pago = st == STATUS_PAGO
     canc = st == STATUS_CANCELADO
@@ -337,59 +506,88 @@ def _indicadores(df: pd.DataFrame) -> pd.DataFrame:
             "cancelados_liq_qtd": canc_liq.astype(int),
             "cancelados_liq_valor": valor.where(canc_liq, 0.0),
             "cancelados_redig_qtd": (canc & redig).astype(int),
+            "cancelados_redig_valor": valor.where(canc & redig, 0.0),
             "cancelados_fechamento_qtd": (
                 df[COL_CANCELADO_FECHAMENTO].astype(bool).astype(int)
                 if COL_CANCELADO_FECHAMENTO in df.columns else 0
             ),
             "abertos_qtd": aberto.astype(int),
             "abertos_valor": valor.where(aberto, 0.0),
+            "superadas_qtd": sup.astype(int),
+            "superadas_valor": valor.where(sup, 0.0),
+            "abertos_superados_qtd": (aberto & sup).astype(int),
+            "abertos_superados_valor": valor.where(aberto & sup, 0.0),
         },
         index=df.index,
     )
 
 
 def _com_conversao(agg: pd.DataFrame) -> pd.DataFrame:
-    """Conversao = pagos / digitados (NaN sem base — nunca 0%)."""
+    """Razoes depois da agregacao (NaN sem base — nunca 0% inventado).
+
+    Conversao = pagos / digitados; assertividade de digitacao = 1 -
+    superadas_qtd / digitados_qtd, por proposta.
+    """
     dq = agg["digitados_qtd"].astype(float)
     dv = agg["digitados_valor"].astype(float)
     agg["conversao_qtd"] = agg["pagos_qtd"] / dq.where(dq > 0)
     agg["conversao_valor"] = agg["pagos_valor"] / dv.where(dv > 0)
+    agg["assertividade_digitacao"] = 1 - agg["superadas_qtd"] / dq.where(
+        dq > 0
+    )
     return agg
 
 
 def totais_funil(df: Optional[pd.DataFrame]) -> Dict:
-    """Funil da temporada inteira: chaves = `COLS_METRICAS`.
+    """Funil da temporada inteira: chaves = `COLS_METRICAS`, nessa ordem.
 
-    Conversoes `None` sem base. Invariante (qtd): digitados = pagos +
-    cancelados_liq + cancelados_redig + abertos.
+    Somaveis (`COLS_METRICAS_SOMA`): int nas `_qtd`, float nas `_valor`.
+    Razoes (`COLS_METRICAS_RAZAO`) `None` sem base: conversao_qtd/_valor
+    = pagos / digitados; assertividade_digitacao = 1 - superadas_qtd /
+    digitados_qtd. Invariantes, em quantidade e em valor:
+    digitados_qtd = pagos_qtd + cancelados_liq_qtd +
+    cancelados_redig_qtd + abertos_qtd; digitados_valor = pagos_valor +
+    cancelados_liq_valor + cancelados_redig_valor + abertos_valor;
+    abertos_superados_* <= abertos_*; superadas_* <= digitados_*.
+
+    Frame nao vazio exige `STATUS_FINAL` e `SUPERADA_MESMO_CONSULTOR`
+    (ValueError). Vazio/None -> somaveis 0 e razoes None.
     """
     if df is None or df.empty:
-        tot = {c: 0 for c in COLS_METRICAS}
-        tot.update(conversao_qtd=None, conversao_valor=None)
+        tot = {c: 0 for c in COLS_METRICAS_SOMA}
+        tot.update({c: None for c in COLS_METRICAS_RAZAO})
         return tot
     _exigir_final(df, "totais_funil")
+    _exigir_marca(df, "totais_funil")
     s = _indicadores(df).sum()
     tot = {
         c: (int(s[c]) if c.endswith("_qtd") else float(s[c]))
-        for c in COLS_METRICAS[:-2]
+        for c in COLS_METRICAS_SOMA
     }
     tot["conversao_qtd"] = _razao(tot["pagos_qtd"], tot["digitados_qtd"])
     tot["conversao_valor"] = _razao(
         tot["pagos_valor"], tot["digitados_valor"]
     )
-    return tot
+    taxa_superadas = _razao(tot["superadas_qtd"], tot["digitados_qtd"])
+    tot["assertividade_digitacao"] = (
+        None if taxa_superadas is None else 1.0 - taxa_superadas
+    )
+    return {c: tot[c] for c in COLS_METRICAS}
 
 
 def funil_por_safra(df: Optional[pd.DataFrame]) -> pd.DataFrame:
     """Funil por safra (mes de `DATA_CADASTRO`), ordem cronologica.
 
     Colunas `COLS_FUNIL`: `safra` (Timestamp do dia 1), `rotulo_safra`
-    ("MM/AAAA") e `COLS_METRICAS`. Conversoes NaN sem base. A linha de
-    total e `totais_funil` (mesmas chaves).
+    ("MM/AAAA") e `COLS_METRICAS`. Razoes NaN sem base. A linha de
+    total e `totais_funil` (mesmas chaves). A superada conta na safra
+    dela (a `DATA_CADASTRO` da propria proposta). Exige `STATUS_FINAL` e
+    `SUPERADA_MESMO_CONSULTOR`.
     """
     if df is None or df.empty:
         return pd.DataFrame(columns=COLS_FUNIL)
     _exigir_final(df, "funil_por_safra")
+    _exigir_marca(df, "funil_por_safra")
     ind = _indicadores(df)
     ind["safra"] = (
         pd.to_datetime(df["DATA_CADASTRO"]).dt.to_period("M").dt.to_timestamp()
@@ -411,12 +609,16 @@ def quebra_temporada(
     Colunas: `niveis` + `COLS_METRICAS`. Nulo no nivel ->
     "(Não Identificado)". Nao exclui ninguem (supervisor, Vai e Vem): o
     recorte e decisao de quem chama. Ordem: abertos_valor desc,
-    digitados_qtd desc, niveis asc.
+    digitados_qtd desc, niveis asc. A superada conta no grupo dela (loja/
+    consultor da propria proposta) e a marca vem pronta do frame
+    (calculada na temporada inteira): recortar nao muda quem e superada.
+    Exige `STATUS_FINAL` e `SUPERADA_MESMO_CONSULTOR`.
     """
     cols = [*niveis, *COLS_METRICAS]
     if df is None or df.empty or any(n not in df.columns for n in niveis):
         return pd.DataFrame(columns=cols)
     _exigir_final(df, "quebra_temporada")
+    _exigir_marca(df, "quebra_temporada")
     ind = _indicadores(df)
     for n in niveis:
         ind[n] = df[n].astype(object).where(df[n].notna(), NAO_IDENTIFICADO)
@@ -726,7 +928,9 @@ def comparativo_temporadas(
     min(hoje, 30/04/Y); corte_anterior = mesma data um ano antes (07/12/2026
     <-> 07/12/2025). Status point-in-time da anterior NAO e comparado: nao
     ha historico de status, so o de hoje (da anterior, ja fechada). A
-    conversao da anterior e a FINAL (temporada fechada).
+    conversao da anterior e a FINAL (temporada fechada). A anterior passa
+    pelo funil, entao precisa de `SUPERADA_MESMO_CONSULTOR` (marcada na
+    temporada inteira dela, antes do recorte) — ValueError sem a coluna.
 
     Retorna dict:
       corte_atual, corte_anterior (date);
@@ -907,7 +1111,10 @@ def prever_pagamentos(
 
     `df_atual`: temporada Y no escopo do usuario (pos-RLS, pos-fechamento).
     `df_anterior_org`: temporada Y-1 da ORGANIZACAO inteira (sem recorte),
-    pos-fechamento — so agregados saem daqui.
+    pos-fechamento — so agregados saem daqui. Os dois passam pelo funil e
+    precisam de `SUPERADA_MESMO_CONSULTOR` (ValueError sem a coluna); a
+    previsao nao usa as superadas — a aberta superada segue nos abertos e
+    na previsao (decisao de 10/12/2026).
 
     Formula (qtd; valor identico com somas de VALOR):
       c_s     = conversao final da safra de mesmo mes na anterior, se ela

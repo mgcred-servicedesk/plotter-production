@@ -15,6 +15,13 @@ recria a sessao e desloga):
   (``ui/kpi_cards_reforma.py``), via o callback ``abrir_acompanhamento_mc``
   que ``app.py`` repassa so quando ha MC no escopo.
 
+Sub-aba "Margem Complementar" de Analiticos (10/12/2026,
+``render_margem_complementar_analiticos``): a temporada padrao inteira,
+sem seletor, com a mesma carga, recorte e definicoes desta pagina —
+cards Digitados / Em analise / Pagos / Cancelados liquidos e a lista de
+propostas. Mora aqui (como o resumo da aba Em Analise) para reusar o
+recorte e os filtros sem expor helpers privados.
+
 Permissao: chave ``mc_acompanhamento`` de ``permissions.MATRIZ`` (os cinco
 perfis). O roteamento e fail-closed (``acompanhamento_mc_solicitado``):
 flag de pagina sem permissao e descartada. Cada perfil ve o proprio
@@ -24,6 +31,11 @@ e, por cima, os filtros da pagina (Regiao, Loja, Consultor).
 Erros: falha de I/O ou dado inconsistente (``ValueError`` do modulo de
 KPI, ex.: status LIQUIDADA) viram ``st.error`` no lugar dos numeros —
 tudo e calculado ANTES de renderizar, nunca numeros parciais.
+
+Abas: Visao geral, Digitacao diaria, Funil por safra, Por loja /
+consultor e Propostas. A "Digitacao diaria" (10/12/2026) recebe a
+digitacao de MC que saiu do detalhe do card Em Analise: ultimo dia por
+dimensao e os ultimos 7 dias, sobre o mesmo escopo das outras abas.
 
 Privacidade da duplicidade: a pagina diz que o cliente tem outra
 digitacao de MC, nunca de quem. ``CHAVE_CLIENTE``/``ID``/``CONTRATO_ID``
@@ -51,6 +63,10 @@ from src.dashboard.formatters import (
     formatar_moeda_compacta,
     formatar_numero,
 )
+from src.dashboard.kpis.detalhes_cards import (
+    detalhe_digitacao_diaria,
+    filtrar_ultimo_dia,
+)
 from src.dashboard.kpis.margem_complementar import (
     COL_DISPUTA,
     COL_DUPLICIDADE,
@@ -64,6 +80,7 @@ from src.dashboard.kpis.margem_complementar import (
     comparativo_temporadas,
     funil_por_safra,
     lista_propostas_temporada,
+    marcar_superadas_mesmo_consultor,
     prever_pagamentos,
     quebra_duplicidade,
     quebra_temporada,
@@ -93,6 +110,8 @@ _KEY_CONSULTOR = "mc_filtro_consultor"
 _KEY_SO_DUP = "mc_so_duplicidade"
 _TODAS = "Todas"
 _TODOS = "Todos"
+# Filtros Regiao -> Loja -> Consultor, nessa ordem.
+_CHAVES_FILTROS_PAGINA = (_KEY_REGIAO, _KEY_LOJA, _KEY_CONSULTOR)
 
 # ── Textos ───────────────────────────────────────────────────────────
 _LEGENDA_PAGINA = (
@@ -101,19 +120,16 @@ _LEGENDA_PAGINA = (
     "a janela de 30 dias do pipeline e sem depender do mês selecionado. "
     "Seguro Prestamista fora."
 )
-_LEGENDA_PREVISAO_MC = (
-    "Base: conversão por safra da temporada anterior (organização), "
-    "aplicada aos digitados do seu escopo; faixa = variação entre "
-    "safras. Estimativa, não meta."
+_AJUDA_PREVISAO_MC = (
+    "Valor já pago mais o que ainda pode pagar. A faixa usa a variação "
+    "da conversão em reais entre safras da temporada anterior da organização."
 )
 _LEGENDA_COMPARATIVO_MC = (
     "O status da temporada anterior na mesma data não é reconstruível; "
     "compara-se digitação até a data e conversão final."
 )
 _MSG_DADO_INCONSISTENTE_MC = (
-    "Status inesperado na Margem Complementar — dado inconsistente, "
-    "contate o admin. Os números não foram exibidos para não contar "
-    "errado."
+    "Dados inconsistentes na Margem Complementar. Contate o admin."
 )
 _ROTULO_SUPERVISOR = " (Supervisor)"
 _ROTULO_BOTAO_ABRIR = "Abrir acompanhamento da Margem Complementar"
@@ -121,6 +137,11 @@ _ROTULO_BOTAO_ABRIR = "Abrir acompanhamento da Margem Complementar"
 _RESSALVA_DUP = (
     "Casamento pelo nome do cliente: homônimos ou mais de um benefício "
     "podem explicar. Sinal para conferência, não confirmação."
+)
+
+_AJUDA_ASSERTIVIDADE_MC = (
+    "Percentual de propostas digitadas sem outra proposta posterior do "
+    "mesmo cliente e consultor na temporada. " + _RESSALVA_DUP
 )
 
 # Metricas do funil -> cabecalho da tabela (mesma ordem de exibicao).
@@ -143,14 +164,18 @@ _COLUNAS_DUP_MC = {
     "propostas_dup_qtd": "Possível duplicidade",
     "abertas_disputa_qtd": "Possível disputa",
 }
+_COLUNAS_ASSERTIVIDADE_MC = {
+    "superadas_qtd": "Superadas",
+    "assertividade_digitacao": "Assertividade",
+}
 _QTD_FUNIL_MC = [
     "Digitados", "Pagos", "Canc. líquidos", "Redigitados",
-    "Canc. no fechamento", "Abertos", *_COLUNAS_DUP_MC.values(),
+    "Canc. no fechamento", "Abertos", "Superadas", *_COLUNAS_DUP_MC.values(),
 ]
 _MOEDA_FUNIL_MC = [
     "Digitados R$", "Pagos R$", "Canc. líquidos R$", "Abertos R$",
 ]
-_PERC_FUNIL_MC = ["Conversão %", "Conversão R$ %"]
+_PERC_FUNIL_MC = ["Conversão %", "Conversão R$ %", "Assertividade"]
 
 # Lista de propostas: coluna do KPI -> cabecalho exibido.
 # Sem coluna de posicao na fila (decisao 08/12/2026): a ordem e
@@ -170,6 +195,33 @@ _ROTULO_STATUS = {
     STATUS_CANCELADO: "Cancelado",
     STATUS_ABERTO: "Aberto",
 }
+
+# Abas da pagina, na ordem de exibicao.
+_ABAS_PAGINA_MC = [
+    "Visão geral",
+    "Digitação diária",
+    "Funil por safra",
+    "Por loja / consultor",
+    "Propostas",
+]
+
+# Digitacao diaria (espelha o detalhe do card Em Analise): admin e gestor
+# veem por Regiao; os demais perfis (gerente comercial, supervisor,
+# consultor), por Loja.
+_PERFIS_DIGITACAO_POR_REGIAO = ("admin", "gestor")
+_DIAS_SERIE_DIGITACAO = 7
+_ROTULO_DIMENSAO = {"REGIAO": "Região", "LOJA": "Loja"}
+_COLUNAS_SERIE_DIGITACAO = {
+    "data_cadastro": "Data",
+    "valor_digitado": "Valor digitado",
+    "Var. %": "Var. %",
+}
+_LEGENDA_DIGITACAO_MC = (
+    "Digitação = todas as propostas de Margem Complementar da temporada "
+    "pela data de cadastro, em qualquer situação atual (inclusive "
+    "canceladas), no recorte dos filtros acima. Var. % compara o valor "
+    "com o dia com digitação anterior."
+)
 
 
 # ══════════════════════════════════════════════════════
@@ -235,6 +287,13 @@ def _recortar_escopo_mc(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _carregar_temporada_marcada(ano_macica: int) -> pd.DataFrame:
+    """Marca superadas na temporada inteira, antes de qualquer recorte."""
+    return marcar_superadas_mesmo_consultor(
+        carregar_margem_complementar_temporada(ano_macica)
+    )
+
+
 def _carregar_anterior(
     ano_macica: int, hoje: date
 ) -> Tuple[Optional[pd.DataFrame], bool]:
@@ -248,7 +307,7 @@ def _carregar_anterior(
     if not temporada_fechada(ano_ant, hoje):
         return None, False
     try:
-        return carregar_margem_complementar_temporada(ano_ant), False
+        return _carregar_temporada_marcada(ano_ant), False
     except Exception:
         logger.exception(
             "Falha ao carregar a MC da %s", rotulo_temporada(ano_ant)
@@ -330,19 +389,111 @@ def _quebra_com_duplicidade(
     return out
 
 
+def _dimensao_digitacao(perfil: Optional[str]) -> str:
+    """``REGIAO`` para admin/gestor; ``LOJA`` para os demais perfis."""
+    if perfil in _PERFIS_DIGITACAO_POR_REGIAO:
+        return "REGIAO"
+    return "LOJA"
+
+
+def _calcular_digitacao_mc(
+    df_escopo: pd.DataFrame, dimensao: str
+) -> Optional[Dict]:
+    """Digitacao de MC do escopo: ultimo dia por dimensao + ultimos 7 dias.
+
+    Digitacao = TODAS as propostas do frame da temporada (qualquer
+    status atual, inclusive cancelada) pela ``DATA_CADASTRO`` normalizada
+    para data — mede o volume digitado, nao o resultado. ``df_escopo`` ja
+    vem com RLS, filtros da sidebar e filtros da pagina; nao passa pelo
+    fechamento (que so muda status).
+
+    - ``ultimo_dia``: maior ``DATA_CADASTRO`` do escopo (``rotulo``
+      dd/mm/aaaa), uma linha por ``dimensao`` com ``Qtd``/``Valor``,
+      maior valor primeiro, e a linha ``Total``;
+    - ``serie``: ``Data``, ``Valor digitado`` e ``Var. %`` dos ultimos 7
+      dias COM digitacao, do mais recente ao mais antigo. Reusa
+      ``detalhe_digitacao_diaria`` (a mesma do detalhe do card): a
+      variacao e calculada sobre a serie inteira da temporada e so
+      depois cortada, entao o 7º dia compara com o 8º.
+
+    Escopo vazio -> ``None`` (a aba avisa, sem tabela vazia).
+    """
+    if df_escopo.empty:
+        return None
+    rotulo_dim = _ROTULO_DIMENSAO[dimensao]
+    df_ultimo, rotulo = filtrar_ultimo_dia(df_escopo)
+    por_dim = (
+        df_ultimo.assign(
+            **{dimensao: df_ultimo[dimensao].astype(str).map(_rotulo_vazio)}
+        )
+        .groupby(dimensao, as_index=False)
+        .agg(Qtd=("VALOR", "size"), Valor=("VALOR", "sum"))
+        .sort_values(["Valor", dimensao], ascending=[False, True])
+        .rename(columns={dimensao: rotulo_dim})
+    )
+    total = pd.DataFrame(
+        [{
+            rotulo_dim: "Total",
+            "Qtd": int(por_dim["Qtd"].sum()),
+            "Valor": float(por_dim["Valor"].sum()),
+        }]
+    )
+    ultimo_dia = pd.concat([por_dim, total], ignore_index=True)
+
+    diario = (
+        df_escopo.assign(
+            data_cadastro=pd.to_datetime(
+                df_escopo["DATA_CADASTRO"], errors="coerce"
+            ).dt.normalize()
+        )
+        .dropna(subset=["data_cadastro"])
+        .groupby("data_cadastro", as_index=False)
+        .agg(
+            qtd_digitada=("VALOR", "size"),
+            valor_digitado=("VALOR", "sum"),
+        )
+    )
+    # DU so alimentam a linha de projecao do mes, desligada aqui: a
+    # temporada atravessa meses e nao tem DU de referencia. Zero e
+    # neutro (nao entra em nenhuma conta com incluir_projecao=False).
+    serie = detalhe_digitacao_diaria(
+        diario,
+        du_decorridos=0,
+        du_totais=0,
+        ultimos_dias=_DIAS_SERIE_DIGITACAO,
+        incluir_projecao=False,
+        base_variacao="valor",
+    )
+    serie = (
+        serie[list(_COLUNAS_SERIE_DIGITACAO)]
+        .iloc[::-1]
+        .reset_index(drop=True)
+        .rename(columns=_COLUNAS_SERIE_DIGITACAO)
+    )
+    return {
+        "dimensao": dimensao,
+        "rotulo": rotulo,
+        "ultimo_dia": ultimo_dia,
+        "serie": serie,
+    }
+
+
 def _calcular_pagina(
     df_escopo: pd.DataFrame,
     df_ant_bruto: Optional[pd.DataFrame],
     df_ant_escopo: Optional[pd.DataFrame],
     ano_macica: int,
     hoje: date,
+    *,
+    dimensao_digitacao: str,
 ) -> Dict:
     """Todos os numeros da pagina, ANTES de qualquer render.
 
     Um ``ValueError`` em qualquer etapa impede a pagina inteira — nunca
     numeros parciais na tela. ``df_ant_escopo`` = anterior com o MESMO
     recorte da selecionada (comparativo); ``df_ant_bruto`` = anterior
-    global (base da previsao).
+    global (base da previsao). ``dimensao_digitacao``: ``REGIAO`` ou
+    ``LOJA`` (:func:`_dimensao_digitacao`) da aba "Digitação diária".
     """
     dados = _calcular_nucleo(df_escopo, df_ant_bruto, ano_macica, hoje)
     df_final = dados["df_final"]
@@ -357,6 +508,7 @@ def _calcular_pagina(
         propostas_dup=lista_propostas_temporada(
             df_final, fechada, somente_duplicidade=True
         ),
+        digitacao=_calcular_digitacao_mc(df_escopo, dimensao_digitacao),
         comparativo=None,
     )
     if df_ant_escopo is not None and not df_ant_escopo.empty:
@@ -387,10 +539,6 @@ def _moeda_md(valor: float) -> str:
     return formatar_moeda(valor).replace("$", "&#36;")
 
 
-def _faixa_qtd(minimo: float, maximo: float) -> str:
-    return f"{formatar_numero(round(minimo))}–{formatar_numero(round(maximo))}"
-
-
 def _faixa_moeda(minimo: float, maximo: float) -> str:
     return (
         f"{formatar_moeda_compacta(minimo)}–"
@@ -401,6 +549,12 @@ def _faixa_moeda(minimo: float, maximo: float) -> str:
 def _rotulo_vazio(valor: str) -> str:
     """O loader grava nulo como "" — exibe como os demais nulos."""
     return NAO_IDENTIFICADO if valor == "" else valor
+
+
+def _exibir_dado_inconsistente_mc(rotulo: str, exc: ValueError) -> None:
+    logger.exception("Margem Complementar inconsistente (%s)", rotulo)
+    st.error(_MSG_DADO_INCONSISTENTE_MC)
+    st.caption(f"Detalhe técnico: {exc}")
 
 
 # ══════════════════════════════════════════════════════
@@ -420,7 +574,12 @@ def render_resumo_margem_complementar(hoje: Optional[date] = None) -> None:
     pode_abrir = pode_ver(PERMISSAO_MC, _perfil_atual())
 
     try:
-        df_bruto = carregar_margem_complementar_temporada(ano)
+        df_bruto = _carregar_temporada_marcada(ano)
+    except ValueError as exc:
+        _cabecalho_resumo(rotulo)
+        _exibir_dado_inconsistente_mc(rotulo, exc)
+        _botao_abrir(pode_abrir, "mc_abrir_resumo")
+        return
     except Exception:
         logger.exception("Falha ao carregar a MC da %s", rotulo)
         _cabecalho_resumo(rotulo)
@@ -439,26 +598,23 @@ def render_resumo_margem_complementar(hoje: Optional[date] = None) -> None:
     try:
         dados = _calcular_nucleo(df_escopo, df_ant_bruto, ano, hoje)
     except ValueError as exc:
-        logger.exception("Margem Complementar inconsistente (%s)", rotulo)
         _cabecalho_resumo(rotulo)
-        st.error(_MSG_DADO_INCONSISTENTE_MC)
-        st.caption(f"Detalhe técnico: {exc}")
+        _exibir_dado_inconsistente_mc(rotulo, exc)
         _botao_abrir(pode_abrir, "mc_abrir_resumo")
         return
 
     _cabecalho_resumo(rotulo)
     tot = dados["totais"]
-    dup = dados["duplicidade"]
     c1, c2, c3, c4 = st.columns(4)
     if dados["fechada"]:
         with c1:
-            st.metric("Pagos", formatar_numero(tot["pagos_qtd"]))
-            st.caption(_moeda_md(tot["pagos_valor"]))
+            st.metric("Pagos", formatar_moeda(tot["pagos_valor"]))
+            st.caption(_n_propostas(tot["pagos_qtd"]))
         with c2:
             st.metric(
                 "Conversão final",
-                _pct_mc(tot["conversao_qtd"]),
-                help="Pagos ÷ digitados, por proposta.",
+                _pct_mc(tot["conversao_valor"]),
+                help="Valor pago dividido pelo valor digitado.",
             )
             st.caption(
                 f"{formatar_numero(tot['cancelados_fechamento_qtd'])} "
@@ -466,56 +622,19 @@ def render_resumo_margem_complementar(hoje: Optional[date] = None) -> None:
             )
     else:
         with c1:
-            st.metric(
-                "Abertos aguardando", formatar_numero(tot["abertos_qtd"])
-            )
-            st.caption(_moeda_md(tot["abertos_valor"]))
+            _render_card_abertos_mc(tot, "Abertos aguardando")
         with c2:
             prev = dados["previsao"]
             if erro_anterior:
-                st.metric("Pagamentos esperados", "—")
+                st.metric("Valor esperado na temporada", "—")
                 st.caption("Temporada anterior indisponível")
             elif prev is None:
-                st.metric("Pagamentos esperados", "—")
+                st.metric("Valor esperado na temporada", "—")
                 st.caption("Sem base histórica suficiente")
             else:
-                st.metric(
-                    "Pagamentos esperados",
-                    _faixa_qtd(prev["final_qtd_min"], prev["final_qtd_max"]),
-                    help="Pagos até hoje + o que ainda deve pagar (faixa).",
-                )
-                st.caption(
-                    _faixa_moeda(
-                        prev["final_valor_min"], prev["final_valor_max"]
-                    ).replace("$", "&#36;")
-                )
-    with c3:
-        st.metric(
-            "Possível duplicidade",
-            f"{formatar_numero(dup['clientes_dup'])} clientes",
-            help=(
-                "Cliente que também aparece com MC digitada por outro "
-                "consultor ou loja. " + _RESSALVA_DUP
-            ),
-        )
-        st.caption(f"{formatar_numero(dup['propostas_dup'])} propostas")
-    with c4:
-        if dados["fechada"]:
-            st.metric("Possível disputa", "—")
-            st.caption("Temporada encerrada")
-        else:
-            st.metric(
-                "Possível disputa",
-                f"{formatar_numero(dup['abertas_disputa'])} abertas",
-                help=(
-                    "Propostas abertas de clientes que também aparecem com "
-                    "proposta viva em outro consultor ou loja. "
-                    + _RESSALVA_DUP
-                ),
-            )
-            st.caption(
-                f"de {formatar_numero(dup['clientes_disputa'])} clientes"
-            )
+                _render_previsao_mc(prev)
+
+    _render_cards_duplicidade(dados["duplicidade"], dados["fechada"], (c3, c4))
     _botao_abrir(pode_abrir, "mc_abrir_resumo")
 
 
@@ -589,29 +708,35 @@ def _selectbox_filtro(
     )
 
 
-def _render_filtros_pagina(df: pd.DataFrame) -> Dict[str, str]:
+def _render_filtros_pagina(
+    df: pd.DataFrame,
+    chaves: Tuple[str, str, str] = _CHAVES_FILTROS_PAGINA,
+) -> Dict[str, str]:
     """Regiao -> Loja -> Consultor, opcoes do frame ja recortado.
 
     Filtro com um valor so nao aparece (nada a escolher) e vale "todos".
+    ``chaves``: keys dos tres selectbox, na ordem (a sub-aba de
+    Analiticos usa as proprias, para nao dividir estado com a pagina).
     """
+    key_regiao, key_loja, key_consultor = chaves
     filtros = {"REGIAO": _TODAS, "LOJA": _TODAS, "CONSULTOR": _TODOS}
     col1, col2, col3 = st.columns(3)
     with col1:
         if "REGIAO" in df.columns and df["REGIAO"].nunique() > 1:
             filtros["REGIAO"] = _selectbox_filtro(
-                "Região", df["REGIAO"], _KEY_REGIAO, _TODAS
+                "Região", df["REGIAO"], key_regiao, _TODAS
             )
     df = _aplicar_filtros_pagina(df, filtros)
     with col2:
         if df["LOJA"].nunique() > 1:
             filtros["LOJA"] = _selectbox_filtro(
-                "Loja", df["LOJA"], _KEY_LOJA, _TODAS
+                "Loja", df["LOJA"], key_loja, _TODAS
             )
     df = _aplicar_filtros_pagina(df, filtros)
     with col3:
         if df["CONSULTOR"].nunique() > 1:
             filtros["CONSULTOR"] = _selectbox_filtro(
-                "Consultor", df["CONSULTOR"], _KEY_CONSULTOR, _TODOS
+                "Consultor", df["CONSULTOR"], key_consultor, _TODOS
             )
     return filtros
 
@@ -669,7 +794,10 @@ def render_pagina_margem_complementar(
     rotulo = rotulo_temporada(ano)
 
     try:
-        df_bruto = carregar_margem_complementar_temporada(ano)
+        df_bruto = _carregar_temporada_marcada(ano)
+    except ValueError as exc:
+        _exibir_dado_inconsistente_mc(rotulo, exc)
+        return
     except Exception:
         logger.exception("Falha ao carregar a MC da %s", rotulo)
         st.error(
@@ -696,25 +824,68 @@ def render_pagina_margem_complementar(
 
     try:
         dados = _calcular_pagina(
-            df_escopo, df_ant_bruto, df_ant_escopo, ano, hoje
+            df_escopo,
+            df_ant_bruto,
+            df_ant_escopo,
+            ano,
+            hoje,
+            dimensao_digitacao=_dimensao_digitacao(_perfil_atual()),
         )
     except ValueError as exc:
-        logger.exception("Margem Complementar inconsistente (%s)", rotulo)
-        st.error(_MSG_DADO_INCONSISTENTE_MC)
-        st.caption(f"Detalhe técnico: {exc}")
+        _exibir_dado_inconsistente_mc(rotulo, exc)
         return
 
-    aba_geral, aba_funil, aba_quebras, aba_propostas = st.tabs(
-        ["Visão geral", "Funil por safra", "Por loja / consultor", "Propostas"]
-    )
+    (
+        aba_geral,
+        aba_digitacao,
+        aba_funil,
+        aba_quebras,
+        aba_propostas,
+    ) = st.tabs(_ABAS_PAGINA_MC)
     with aba_geral:
         _render_visao_geral(dados, ano, erro_anterior)
+    with aba_digitacao:
+        _render_digitacao_mc(dados["digitacao"])
     with aba_funil:
         _render_funil_mc(dados["funil"], dados["totais"], dados["fechada"])
     with aba_quebras:
         _render_quebras_mc(dados, df_sup)
     with aba_propostas:
         _render_propostas_mc(dados)
+
+
+def _render_digitacao_mc(dig: Optional[Dict]) -> None:
+    """Ultimo dia por dimensao ao lado dos ultimos 7 dias.
+
+    Mesmo arranjo do detalhe do card Em Analise (colunas 3:2).
+    """
+    if dig is None:
+        st.info("Sem digitação de Margem Complementar no seu escopo.")
+        return
+    st.caption(_LEGENDA_DIGITACAO_MC)
+    col_dia, col_serie = st.columns([3, 2], gap="large")
+    with col_dia:
+        divisor(
+            label=f"Digitação do Último Dia — {dig['rotulo']}",
+            icon="event_available",
+            color="gray",
+        )
+        exibir_tabela(
+            dig["ultimo_dia"],
+            colunas_numero=["Qtd"],
+            colunas_moeda=["Valor"],
+        )
+    with col_serie:
+        divisor(
+            label=f"Digitação — Últimos {_DIAS_SERIE_DIGITACAO} Dias",
+            icon="date_range",
+            color="gray",
+        )
+        exibir_tabela(
+            dig["serie"],
+            colunas_moeda=["Valor digitado"],
+            colunas_percentual=["Var. %"],
+        )
 
 
 def _render_visao_geral(dados: Dict, ano: int, erro_anterior: bool) -> None:
@@ -725,7 +896,9 @@ def _render_visao_geral(dados: Dict, ano: int, erro_anterior: bool) -> None:
         icon="group",
         color="gray",
     )
-    _render_cards_duplicidade(dados["duplicidade"], dados["fechada"])
+    _render_cards_duplicidade(
+        dados["duplicidade"], dados["fechada"], st.columns(2)
+    )
 
     if not dados["fechada"]:
         divisor(
@@ -762,142 +935,68 @@ def _render_visao_geral(dados: Dict, ano: int, erro_anterior: bool) -> None:
 
 
 def _render_cards_mc(tot: Dict, fechada: bool, ano_macica: int) -> None:
-    """Digitados, abertos, cancelados liquidos, pagos e conversao."""
-    c1, c2, c3, c4, c5 = st.columns(5)
-    with c1:
-        st.metric("Digitados", formatar_numero(tot["digitados_qtd"]))
-        st.caption(_moeda_md(tot["digitados_valor"]))
-    with c2:
-        st.metric(
-            "Abertos aguardando", formatar_numero(tot["abertos_qtd"])
-        )
-        st.caption(_moeda_md(tot["abertos_valor"]))
-    with c3:
-        st.metric(
-            "Cancelados líquidos",
-            formatar_numero(tot["cancelados_liq_qtd"]),
-            help=(
-                "Cancelado com outra proposta MC posterior do mesmo "
-                "cliente na mesma temporada não conta como líquido."
-            ),
-        )
-        st.caption(
-            f"{_moeda_md(tot['cancelados_liq_valor'])} · "
-            f"{formatar_numero(tot['cancelados_redig_qtd'])} redigitados "
-            "fora da conta"
-        )
-    with c4:
-        st.metric("Pagos", formatar_numero(tot["pagos_qtd"]))
-        st.caption(_moeda_md(tot["pagos_valor"]))
-    with c5:
+    """Funil em reais e indicadores de conversão e assertividade."""
+    _render_cards_status_mc(
+        tot, fechada, ano_macica, rotulo_abertos="Abertos aguardando"
+    )
+    conversao, assertividade = st.columns(2)
+    with conversao:
         st.metric(
             "Conversão",
-            _pct_mc(tot["conversao_qtd"]),
-            help="Pagos ÷ digitados, por proposta.",
+            _pct_mc(tot["conversao_valor"]),
+            help="Valor pago dividido pelo valor digitado.",
         )
-        st.caption(f"Em R&#36;: {_pct_mc(tot['conversao_valor'])}")
-
-    if fechada:
-        st.caption(
-            f"Temporada encerrada em 30/04/{ano_macica}: "
-            f"{formatar_numero(tot['cancelados_fechamento_qtd'])} "
-            "cancelados no fechamento (abertos sem pagamento contam como "
-            "cancelados)."
+    with assertividade:
+        st.metric(
+            "Assertividade de digitação",
+            _pct_mc(tot["assertividade_digitacao"]),
+            help=_AJUDA_ASSERTIVIDADE_MC,
         )
 
 
-def _render_cards_duplicidade(dup: Dict, fechada: bool) -> None:
-    """Possivel duplicidade e, com a temporada aberta, possivel disputa."""
-    c1, c2 = st.columns(2)
+def _render_cards_duplicidade(dup: Dict, fechada: bool, colunas) -> None:
+    c1, c2 = colunas
     with c1:
         st.metric(
-            "Clientes com possível duplicidade",
-            formatar_numero(dup["clientes_dup"]),
+            "Possível duplicidade",
+            formatar_moeda(dup["valor_propostas_dup"]),
             help=(
-                "Clientes que aparecem com MC digitada por 2 ou mais "
-                "consultores ou lojas na temporada, em qualquer situação. "
-                + _RESSALVA_DUP
+                "Propostas de clientes que também aparecem com MC "
+                "digitada por outro consultor ou loja. " + _RESSALVA_DUP
             ),
         )
         st.caption(
-            f"{formatar_numero(dup['propostas_dup'])} propostas · "
-            f"{_moeda_md(dup['valor_propostas_dup'])}"
+            f"{_n_propostas(dup['propostas_dup'])} · "
+            f"{_n_clientes(dup['clientes_dup'])}"
         )
     with c2:
         if fechada:
             st.metric("Possível disputa", "—")
-            st.caption("Temporada encerrada.")
+            st.caption("Temporada encerrada")
         else:
             st.metric(
                 "Possível disputa",
-                f"{formatar_numero(dup['abertas_disputa'])} propostas abertas",
+                formatar_moeda(dup["valor_abertas_disputa"]),
                 help=(
                     "Propostas abertas de clientes que também aparecem com "
-                    "proposta viva em outro consultor ou loja — podem estar "
-                    "concorrendo pela mesma margem. " + _RESSALVA_DUP
+                    "proposta viva em outro consultor ou loja. " + _RESSALVA_DUP
                 ),
             )
             st.caption(
-                f"de {formatar_numero(dup['clientes_disputa'])} clientes · "
-                f"{_moeda_md(dup['valor_abertas_disputa'])}"
+                f"{_n_propostas(dup['abertas_disputa'])} · "
+                f"{_n_clientes(dup['clientes_disputa'])}"
             )
 
 
 def _render_previsao_mc(prev: Optional[Dict]) -> None:
-    """Faixa min–max (nunca o central sozinho) e distribuicao por mes."""
+    """Exibe a faixa em reais calculada para o total da temporada."""
     if prev is None:
         st.info("Sem base histórica suficiente para previsão.")
         return
-
-    c1, c2 = st.columns(2)
-    with c1:
-        st.metric(
-            "Pagamentos esperados na temporada",
-            _faixa_qtd(prev["final_qtd_min"], prev["final_qtd_max"]),
-            help="Pagos até hoje + o que ainda deve pagar (faixa).",
-        )
-        st.caption(
-            f"Já pagos: {formatar_numero(prev['pagos_qtd'])} · ainda por "
-            f"pagar: {_faixa_qtd(prev['restante_qtd_min'], prev['restante_qtd_max'])} "
-            f"dos {formatar_numero(prev['abertos_qtd'])} abertos"
-        )
-    with c2:
-        st.metric(
-            "Valor esperado na temporada",
-            _faixa_moeda(prev["final_valor_min"], prev["final_valor_max"]),
-        )
-        restante_valor = _faixa_moeda(
-            prev["restante_valor_min"], prev["restante_valor_max"]
-        ).replace("$", "&#36;")
-        st.caption(
-            f"Já pagos: {_moeda_md(prev['pagos_valor'])} · ainda por "
-            f"pagar: {restante_valor}"
-        )
-
-    st.caption(
-        f"{_LEGENDA_PREVISAO_MC} Conversão de referência: "
-        f"{_pct_mc(prev['conversao_ref_qtd_min'])}–"
-        f"{_pct_mc(prev['conversao_ref_qtd_max'])} "
-        f"(safras {', '.join(prev['safras_base'])})."
-    )
-
-    dist = prev["por_mes_pagamento"]
-    if dist is None or dist.empty:
-        st.caption("Nada a distribuir por mês de pagamento.")
-        return
-    tabela = pd.DataFrame(
-        {
-            "Mês de pagamento": dist["rotulo"],
-            "Qtd mín": dist["qtd_min"].round().astype(int),
-            "Qtd máx": dist["qtd_max"].round().astype(int),
-            "Valor mín": dist["valor_min"],
-            "Valor máx": dist["valor_max"],
-        }
-    )
-    exibir_tabela(
-        tabela,
-        colunas_numero=["Qtd mín", "Qtd máx"],
-        colunas_moeda=["Valor mín", "Valor máx"],
+    st.metric(
+        "Valor esperado na temporada",
+        _faixa_moeda(prev["final_valor_min"], prev["final_valor_max"]),
+        help=_AJUDA_PREVISAO_MC,
     )
 
 
@@ -918,11 +1017,12 @@ def _tabela_metricas_mc(
     if not fechada:
         metricas.pop("cancelados_fechamento_qtd")
     if com_duplicidade:
+        metricas.update(_COLUNAS_ASSERTIVIDADE_MC)
         metricas.update(_COLUNAS_DUP_MC)
         if fechada:
             metricas.pop("abertas_disputa_qtd")
     out = df[[*chaves, *metricas]].rename(columns={**chaves, **metricas})
-    for col in _PERC_FUNIL_MC:
+    for col in out.columns.intersection(_PERC_FUNIL_MC):
         out[col] = pd.to_numeric(out[col], errors="coerce") * 100
     return out
 
@@ -941,7 +1041,7 @@ def _exibir_tabela_mc(tabela: pd.DataFrame) -> None:
         tabela,
         colunas_numero=[c for c in _QTD_FUNIL_MC if c in tabela.columns],
         colunas_moeda=_MOEDA_FUNIL_MC,
-        colunas_percentual=_PERC_FUNIL_MC,
+        colunas_percentual=[c for c in _PERC_FUNIL_MC if c in tabela.columns],
     )
 
 
@@ -988,20 +1088,10 @@ def _render_comparativo_mc(comp: Dict, ano_macica: int) -> None:
             f"até {corte_an:%d/%m/%Y}"
         )
 
-    c1, c2, c3 = st.columns(3)
+    c1, c2 = st.columns(2)
     with c1:
         st.metric(
             f"Digitados até {corte_at:%d/%m/%Y}",
-            formatar_numero(comp["digitados_atual_qtd"]),
-            _delta(
-                comp["variacao_qtd"],
-                formatar_numero(comp["digitados_anterior_qtd"]),
-            ),
-            delta_color="off",
-        )
-    with c2:
-        st.metric(
-            f"Valor digitado até {corte_at:%d/%m/%Y}",
             formatar_moeda(comp["digitados_atual_valor"]),
             _delta(
                 comp["variacao_valor"],
@@ -1009,12 +1099,18 @@ def _render_comparativo_mc(comp: Dict, ano_macica: int) -> None:
             ),
             delta_color="off",
         )
-    with c3:
+        qtd = _n_propostas(comp["digitados_atual_qtd"])
+        variacao = _delta(
+            comp["variacao_qtd"],
+            _n_propostas(comp["digitados_anterior_qtd"]),
+        )
+        st.caption(f"{qtd} ({variacao})" if variacao else qtd)
+    with c2:
         st.metric(
             f"Conversão final da {rotulo_ant}",
-            _pct_mc(comp["conversao_anterior_qtd"]),
+            _pct_mc(comp["conversao_anterior_valor"]),
+            help="Valor pago dividido pelo valor digitado.",
         )
-        st.caption(f"Em R&#36;: {_pct_mc(comp['conversao_anterior_valor'])}")
 
     if comp["variacao_qtd"] is None:
         st.caption(
@@ -1034,9 +1130,9 @@ def _render_comparativo_mc(comp: Dict, ano_macica: int) -> None:
             "Safra anterior": por_safra["rotulo_safra_anterior"],
             "Digitados anterior": por_safra["digitados_anterior_qtd"],
             "Digitados R$ anterior": por_safra["digitados_anterior_valor"],
-            "Conversão final anterior %": (
+            "Conversão final anterior R$ %": (
                 pd.to_numeric(
-                    por_safra["conversao_anterior_qtd"], errors="coerce"
+                    por_safra["conversao_anterior_valor"], errors="coerce"
                 ) * 100
             ),
         }
@@ -1045,7 +1141,7 @@ def _render_comparativo_mc(comp: Dict, ano_macica: int) -> None:
         tabela,
         colunas_numero=["Digitados", "Digitados anterior"],
         colunas_moeda=["Digitados R$", "Digitados R$ anterior"],
-        colunas_percentual=["Conversão final anterior %"],
+        colunas_percentual=["Conversão final anterior R$ %"],
     )
 
 
@@ -1107,6 +1203,7 @@ def _render_quebras_mc(dados: Dict, df_sup: Optional[pd.DataFrame]) -> None:
         )
         + " " + _RESSALVA_DUP
     )
+    st.caption(_AJUDA_ASSERTIVIDADE_MC)
     aba_loja, aba_cons = st.tabs(["Por Loja", "Por Consultor"])
     with aba_loja:
         _exibir_tabela_mc(
@@ -1182,4 +1279,247 @@ def _render_propostas_mc(dados: Dict) -> None:
     )
     botao_exportar_csv(
         tabela, "margem_complementar_propostas", "exp_mc_propostas"
+    )
+
+
+# ══════════════════════════════════════════════════════
+# Sub-aba "Margem Complementar" de Analiticos (10/12/2026)
+# ══════════════════════════════════════════════════════
+
+# Keys proprias (nem `nav_*`, nem as da pagina): estado separado.
+_CHAVES_FILTROS_ANALITICO = (
+    "anal_mc_regiao", "anal_mc_loja", "anal_mc_consultor",
+)
+_KEY_STATUS_ANALITICO = "anal_mc_status"
+# STATUS_FINAL -> rotulo da coluna Status. ABERTO e "Em análise", o
+# vocabulario de Analiticos; o filtro de status casa por esse rotulo.
+_ROTULO_STATUS_ANALITICO = {
+    STATUS_ABERTO: "Em análise",
+    STATUS_PAGO: "Pago",
+    STATUS_CANCELADO: "Cancelado",
+}
+_OPCOES_STATUS_ANALITICO = [_TODOS, *_ROTULO_STATUS_ANALITICO.values()]
+_LEGENDA_ANALITICO_MC = (
+    "Temporada vigente pela data de hoje (fora dela, mai–set, a última, "
+    "já encerrada), inteira: não depende do mês selecionado nem da "
+    "janela de 30 dias das listas Em Análise e Cancelados. Mesmos números "
+    "da página Acompanhamento MC para o mesmo recorte. Seguro Prestamista "
+    "fora."
+)
+_LEGENDA_CARDS_ANALITICO_MC = (
+    "Digitados = em análise + pagos + cancelados líquidos + redigitados. "
+    "Região, loja e consultor valem para os cards e para a lista; o "
+    "status, só para a lista."
+)
+# Lista: coluna do frame -> cabecalho, na ordem de exibicao. Lista
+# BRANCA: ID, CONTRATO_ID e CHAVE_CLIENTE nunca saem (nem no CSV).
+_COLUNAS_LISTA_ANALITICO = {
+    "NUM_PROPOSTA": "Nº ADE",
+    "DATA_CADASTRO": "Data Cadastro",
+    "REGIAO": "Região",
+    "LOJA": "Loja",
+    "CONSULTOR": "Consultor",
+    COL_STATUS_FINAL: "Status",
+    "VALOR": "Valor",
+    "DATA_STATUS_PAGAMENTO": "Data Pagamento",
+}
+
+
+def render_margem_complementar_analiticos(
+    hoje: Optional[date] = None,
+) -> None:
+    """Sub-aba "Margem Complementar" de Analiticos: a temporada inteira.
+
+    Temporada padrao pela data de HOJE (:func:`temporada_padrao`), sem
+    seletor e sem relacao com o mes selecionado na sidebar. Mesma cadeia
+    da pagina: ``_carregar_temporada_marcada`` ->
+    ``_recortar_escopo_mc`` (RLS + sidebar) -> Regiao -> Loja ->
+    Consultor (keys proprias) -> ``aplicar_fechamento_temporada``.
+
+    Cards (Digitados, Em analise, Pagos, Cancelados liquidos) =
+    ``totais_funil``, os mesmos da Visao geral da pagina; seguem os
+    filtros de local, nao o de status (mostram a distribuicao). A lista
+    segue todos os filtros.
+
+    Erros como na pagina: falha de carga e ``ValueError`` (ex.: LIQUIDADA)
+    viram ``st.error``, sem numero parcial; sem MC no escopo, ``st.info``.
+    ``hoje`` so para teste; default ``date.today()``.
+    """
+    hoje = hoje or date.today()
+    ano = temporada_padrao(hoje)
+    rotulo = rotulo_temporada(ano)
+    divisor(
+        label=f"Margem Complementar · {_rotulo_opcao(ano, hoje)}",
+        icon="hourglass_top",
+        color="gray",
+    )
+    st.caption(_LEGENDA_ANALITICO_MC)
+
+    try:
+        df_bruto = _carregar_temporada_marcada(ano)
+    except ValueError as exc:
+        _exibir_dado_inconsistente_mc(rotulo, exc)
+        return
+    except Exception:
+        logger.exception("Falha ao carregar a MC da %s", rotulo)
+        st.error(
+            f"Não foi possível carregar a Margem Complementar da "
+            f"{rotulo}. Recarregue a página; se persistir, contate o "
+            "admin."
+        )
+        return
+
+    df_sidebar = _recortar_escopo_mc(df_bruto)
+    if df_sidebar.empty:
+        st.info(f"Sem Margem Complementar na {rotulo} no seu escopo.")
+        return
+
+    filtros = _render_filtros_pagina(
+        df_sidebar, chaves=_CHAVES_FILTROS_ANALITICO
+    )
+    df_escopo = _aplicar_filtros_pagina(df_sidebar, filtros)
+
+    # Tudo calculado antes de renderizar numeros.
+    try:
+        df_final = aplicar_fechamento_temporada(df_escopo, ano, hoje)
+        tot = totais_funil(df_final)
+        lista = _lista_analitico_mc(df_final)
+    except ValueError as exc:
+        _exibir_dado_inconsistente_mc(rotulo, exc)
+        return
+
+    _render_cards_status_mc(
+        tot, temporada_fechada(ano, hoje), ano, rotulo_abertos="Em análise"
+    )
+    st.caption(_LEGENDA_CARDS_ANALITICO_MC)
+
+    divisor(
+        label="Propostas da temporada", icon="table_chart", color="gray"
+    )
+    col_status, _ = st.columns([1, 3])
+    with col_status:
+        status = st.selectbox(
+            "Status", _OPCOES_STATUS_ANALITICO, key=_KEY_STATUS_ANALITICO
+        )
+    if status != _TODOS:
+        lista = lista[lista["Status"] == status]
+    if lista.empty:
+        st.info(f"Nenhuma proposta com status “{status}” neste recorte.")
+        return
+    st.caption(
+        f"{_n_propostas(len(lista))} · {_moeda_md(lista['Valor'].sum())}"
+    )
+    exibir_tabela(
+        lista,
+        colunas_moeda=["Valor"],
+        paginacao=100,
+        key="anal_mc_propostas",
+    )
+    botao_exportar_csv(
+        lista, "margem_complementar_temporada", "exp_anal_mc_propostas"
+    )
+
+
+def _n_propostas(qtd: int) -> str:
+    return f"{formatar_numero(qtd)} {'proposta' if qtd == 1 else 'propostas'}"
+
+
+def _n_clientes(qtd: int) -> str:
+    return f"{formatar_numero(qtd)} {'cliente' if qtd == 1 else 'clientes'}"
+
+
+def _render_card_abertos_mc(tot: Dict, rotulo: str) -> None:
+    st.metric(
+        rotulo, formatar_moeda(tot["abertos_valor"]),
+        help="Propostas abertas, aguardando a maciça.",
+    )
+    st.caption(_n_propostas(tot["abertos_qtd"]))
+    superadas = tot["abertos_superados_qtd"]
+    flexao = "superada" if superadas == 1 else "superadas"
+    st.caption(
+        f"dos quais {formatar_numero(superadas)} {flexao} · "
+        f"{_moeda_md(tot['abertos_superados_valor'])}",
+        help=_AJUDA_ASSERTIVIDADE_MC,
+    )
+
+
+def _render_cards_status_mc(
+    tot: Dict, fechada: bool, ano_macica: int, *, rotulo_abertos: str
+) -> None:
+    """Cards de status da Visão geral e de Analíticos."""
+    c1, c2, c3, c4 = st.columns(4)
+    with c1:
+        st.metric("Digitados", formatar_moeda(tot["digitados_valor"]))
+        st.caption(_n_propostas(tot["digitados_qtd"]))
+    with c2:
+        _render_card_abertos_mc(tot, rotulo_abertos)
+    with c3:
+        st.metric("Pagos", formatar_moeda(tot["pagos_valor"]))
+        st.caption(_n_propostas(tot["pagos_qtd"]))
+    with c4:
+        st.metric(
+            "Cancelados líquidos",
+            formatar_moeda(tot["cancelados_liq_valor"]),
+            help=(
+                "Cancelado com outra proposta MC posterior do mesmo "
+                "cliente na mesma temporada não conta como líquido."
+            ),
+        )
+        # Total cancelado (liquidos + redigitados) na linha de baixo: a
+        # conta fecha com Digitados em qtd e em R$ (decisao 10/12/2026).
+        total_qtd = tot["cancelados_liq_qtd"] + tot["cancelados_redig_qtd"]
+        total_valor = (
+            tot["cancelados_liq_valor"] + tot["cancelados_redig_valor"]
+        )
+        st.caption(
+            f"{_n_propostas(tot['cancelados_liq_qtd'])} · total cancelado "
+            f"{_moeda_md(total_valor)} ({formatar_numero(total_qtd)}, dos "
+            f"quais {formatar_numero(tot['cancelados_redig_qtd'])} "
+            "redigitados fora da conta)"
+        )
+    if fechada:
+        st.caption(
+            f"Temporada encerrada em 30/04/{ano_macica}: "
+            f"{formatar_numero(tot['cancelados_fechamento_qtd'])} "
+            "cancelados no fechamento (abertos sem pagamento contam como "
+            "cancelados)."
+        )
+
+
+def _lista_analitico_mc(df_final: pd.DataFrame) -> pd.DataFrame:
+    """Propostas do recorte (frame pos-fechamento), prontas para exibir.
+
+    Lista branca (`_COLUNAS_LISTA_ANALITICO`): ID, CONTRATO_ID e
+    CHAVE_CLIENTE nunca saem, nem no CSV — por isso o Nº ADE e so o
+    NUM_PROPOSTA, sem o fallback para CONTRATO_ID das outras listas de
+    Analiticos. Status pelo ``STATUS_FINAL`` (o mesmo dos cards); data de
+    pagamento so na proposta paga. Ordem: cadastro mais recente primeiro,
+    depois Nº ADE — nunca agrupada por cliente.
+    """
+    faltando = [
+        c for c in _COLUNAS_LISTA_ANALITICO if c not in df_final.columns
+    ]
+    if faltando:
+        raise ValueError(
+            f"Margem Complementar: colunas ausentes na lista: {faltando}"
+        )
+    out = df_final[list(_COLUNAS_LISTA_ANALITICO)].copy()
+    pago = out[COL_STATUS_FINAL] == STATUS_PAGO
+    out["NUM_PROPOSTA"] = out["NUM_PROPOSTA"].astype(str)
+    out["DATA_CADASTRO"] = pd.to_datetime(out["DATA_CADASTRO"])
+    out["DATA_STATUS_PAGAMENTO"] = pd.to_datetime(
+        out["DATA_STATUS_PAGAMENTO"]
+    ).where(pago)
+    for col in ("REGIAO", "LOJA", "CONSULTOR"):
+        out[col] = out[col].astype(str).map(_rotulo_vazio)
+    out[COL_STATUS_FINAL] = out[COL_STATUS_FINAL].map(
+        _ROTULO_STATUS_ANALITICO
+    )
+    out = out.sort_values(
+        ["DATA_CADASTRO", "NUM_PROPOSTA"],
+        ascending=[False, True],
+        kind="mergesort",
+    )
+    return out.rename(columns=_COLUNAS_LISTA_ANALITICO).reset_index(
+        drop=True
     )
